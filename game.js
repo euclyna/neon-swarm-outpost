@@ -21,7 +21,7 @@ const WAVES = 10, WAVE_TIME = RUN_TIME / WAVES;
 const REROLL_COST = 100;
 const VICTORY_BONUS = 1500, BOSS_BONUS = 250;
 const XP_STEP = 14, XP_CURVE = 0.5;
-const SURGE_HP = 0.8, SURGE_RATE = 0.45, SURGE_DMG = 0.8;
+const SURGE_HP = 1.25, SURGE_RATE = 0.45, SURGE_DMG = 0.8;
 const GEM_RECALL = 10;                    // secondes avant le retour automatique d'une gemme
 const MAX_ENEMIES = 240, MAX_GEMS = 320, MAX_PARTICLES = 520;
 
@@ -60,7 +60,7 @@ const RARITY = {
 
 // Pool des 8 cartes. bonus(n) décrit le passage au niveau n.
 const CARDS = [
-  { id: 'double', name: 'CANON DOUBLE', rarity: 'common', icon: 'guns', max: 4,
+  { id: 'double', name: 'CANON DOUBLE', rarity: 'common', icon: 'guns', max: 5,
     desc: 'AJOUTE UN CANON QUI TIRE SIMULTANÉMENT', bonus: () => '+1 PROJECTILE | -10% RECHARGE' },
   { id: 'drones', name: 'DRONES ORBITAUX', rarity: 'rare', icon: 'satellite', max: 5,
     desc: 'DES DRONES EN ORBITE PERCUTENT LES ENNEMIS PROCHES',
@@ -97,6 +97,54 @@ const ENEMIES = {
                speedLabel: 'MOYENNE', danger: 4, text: ['Reste à distance et tire des salves', 'de projectiles à plasma.'] }
 };
 
+// Fusions : arme au niveau EVO_LEVEL + passif possédé = arme ultime.
+const EVO_LEVEL = 5;
+const EVOLUTIONS = [
+  { weapon: 'double', passive: 'rate', name: 'RAYON PLASMA CONTINU', short: 'RAYON PLASMA', icon: 'plasma', color: '#ff5fd0',
+    desc: 'Un faisceau continu transperce tous les ennemis' },
+  { weapon: 'drones', passive: 'magnet', name: 'ANNEAU TESLA ÉLECTRIQUE', short: 'ANNEAU TESLA', icon: 'tesla', color: '#5fe8ff',
+    desc: 'Les drones tissent un anneau foudroyant qui attire le butin' },
+  { weapon: 'aura', passive: 'speed', name: 'TEMPÊTE IONIQUE', short: 'TEMPÊTE', icon: 'storm', color: '#c58bff',
+    desc: "L'aura s'étend et la foudre frappe tout l'écran" }
+];
+
+// Élites dorés : un toutes les 2 minutes avant le boss.
+const ELITE_EVERY = 120;
+const ELITES = [
+  { type: 'hunter',    name: 'CHASSEUR ALPHA',  hp: 5000 },
+  { type: 'swarm',     name: "REINE DE L'ESSAIM", hp: 16000 },
+  { type: 'artillery', name: 'ARTILLEUR PRIME', hp: 20000 },
+  { type: 'tank',      name: 'COLOSSE DORÉ',    hp: 40000 },
+  { type: 'hunter',    name: 'CHASSEUR OMÉGA',  hp: 65000 }
+];
+
+// Balises de piratage
+const HACK_TIME = 12, HACK_RADIUS = 150, BUFF_TIME = 20, BEACON_LIFE = 50;
+const BUFFS = {
+  rate:   { name: 'CADENCE x2',      icon: 'rate',   color: '#4db8ff' },
+  magnet: { name: 'AIMANT GLOBAL',   icon: 'magnet', color: '#ffc83d' },
+  power:  { name: 'DÉGÂTS +75%',     icon: 'damage', color: '#ff5a52' },
+  stasis: { name: 'STASE ENNEMIE',   icon: 'clock',  color: '#a970ff' }
+};
+
+const OVERDRIVE = 1.4;                    // résistance et vitesse des ennemis en mode Overdrive
+
+// Défis : value() lit les statistiques cumulées de la sauvegarde.
+const CHALLENGES = [
+  { id: 'blood',    icon: 'target',    color: '#ff5a52', name: 'PREMIER SANG',        desc: 'Éliminer 500 ennemis au total',       goal: 500,   reward: 300,  value: () => save.stats.kills },
+  { id: 'slayer',   icon: 'skull',     color: '#ff5a52', name: 'EXTERMINATEUR',       desc: 'Éliminer 20 000 ennemis au total',    goal: 20000, reward: 1500, value: () => save.stats.kills },
+  { id: 'survivor', icon: 'clock',     color: '#4db8ff', name: 'SURVIVANT',           desc: 'Survivre 6 minutes en une mission',   goal: 360,   reward: 400,  value: () => save.stats.bestTime, time: true },
+  { id: 'veteran',  icon: 'badge',     color: '#a970ff', name: 'VÉTÉRAN',             desc: 'Atteindre le niveau 30',              goal: 30,    reward: 600,  value: () => save.stats.bestLevel },
+  { id: 'elite',    icon: 'chest',     color: '#ffc83d', name: "CHASSEUR D'ÉLITES",   desc: 'Abattre 10 élites dorés',             goal: 10,    reward: 1000, value: () => save.stats.elites },
+  { id: 'hacker',   icon: 'beacon',    color: '#00ff88', name: 'PIRATE DU RÉSEAU',    desc: 'Pirater 10 balises de données',       goal: 10,    reward: 800,  value: () => save.stats.beacons },
+  { id: 'fusion',   icon: 'plasma',    color: '#ff5fd0', name: 'ALCHIMISTE',          desc: 'Réussir 3 fusions en une mission',    goal: 3,     reward: 1200, value: () => save.stats.bestFusions },
+  { id: 'fleet',    icon: 'rocket',    color: '#3fe07c', name: 'ESCADRON COMPLET',    desc: 'Posséder les 3 vaisseaux',            goal: 3,     reward: 1000, value: () => save.owned.filter(Boolean).length },
+  { id: 'core',     icon: 'aura',      color: '#ff5a52', name: 'TUEUR DE DIEUX',      desc: "Détruire l'OMEGA CORE",               goal: 1,     reward: 2000, value: () => save.stats.wins },
+  { id: 'overdrive', icon: 'overdrive', color: '#ff0055', name: 'AU-DELÀ DU NÉON',    desc: "Vaincre l'OMEGA CORE en Overdrive",   goal: 1,     reward: 4000, value: () => save.stats.overdriveWins }
+];
+const isComplete = c => c.value() >= c.goal;
+const claimable = () => CHALLENGES.filter(c => isComplete(c) && !save.claimed[c.id]).length;
+
 /* ========================== 2. UTILITAIRES ========================== */
 const rand = (a, b) => a + Math.random() * (b - a);
 const randInt = (a, b) => Math.floor(rand(a, b + 1));
@@ -128,7 +176,8 @@ const SAVE_KEY = 'neon-swarm-outpost';
 const save = loadSave();
 
 function loadSave() {
-  const data = { credits: 0, ship: 0, owned: [true, false, false], meta: {}, muted: false, follow: false };
+  const data = { credits: 0, ship: 0, owned: [true, false, false], meta: {}, muted: false, follow: false, claimed: {},
+    stats: { kills: 0, elites: 0, beacons: 0, bestTime: 0, bestLevel: 0, bestFusions: 0, wins: 0, overdriveWins: 0 } };
   META.forEach(m => { data.meta[m.id] = 0; });
   try {
     const raw = JSON.parse(localStorage.getItem(SAVE_KEY)) || {};
@@ -139,6 +188,11 @@ function loadSave() {
       const level = raw.meta && raw.meta[m.id];
       if (Number.isInteger(level)) data.meta[m.id] = clamp(level, 0, m.max);
     });
+    for (const key of Object.keys(data.stats)) {
+      const value = raw.stats && raw.stats[key];
+      if (Number.isFinite(value) && value > 0) data.stats[key] = value;
+    }
+    CHALLENGES.forEach(c => { if (raw.claimed && raw.claimed[c.id] === true) data.claimed[c.id] = true; });
     data.muted = raw.muted === true;
     data.follow = raw.follow === true;
   } catch (err) {
@@ -254,7 +308,7 @@ function neonText(str, x, y, size, color, o = {}) {
 
 // Police d'affichage "tech" vectorielle : traits sur une grille 5 x 7 (chiffres = x puis y).
 const GLYPHS = {
-  A: '06 01 10 30 41 46|04 44', B: '03 33 42 41 30 00 06 36 45 44 33', C: '40 10 01 05 16 46', D: '00 30 41 45 36 06 00',
+  A: '06 01 10 30 41 46|04 44', 'É': '40 00 06 46|03 33|2- 3=', B: '03 33 42 41 30 00 06 36 45 44 33', C: '40 10 01 05 16 46', D: '00 30 41 45 36 06 00',
   E: '40 00 06 46|03 33', F: '40 00 06|03 33', G: '40 10 01 05 16 46 43 23', H: '00 06|40 46|03 43', I: '00 06',
   J: '40 45 36 16 05', K: '00 06|40 03 46', L: '00 06 46', M: '06 00 23 40 46', N: '06 00 46 40',
   O: '10 30 41 45 36 16 05 01 10', P: '06 00 30 41 42 33 03', Q: '10 30 41 45 36 16 05 01 10|34 46',
@@ -285,7 +339,8 @@ function displayText(str, x, y, h, color, o = {}) {
       for (const stroke of (GLYPHS[ch] || '').split('|')) {
         stroke.split(' ').forEach((p, i) => {
           if (!p) return;
-          const px = cx + p[0] / 4 * h * 0.8, py = pad + p[1] / 6 * h;
+          const row = p[1] === '-' ? -1.3 : p[1] === '=' ? -2 : Number(p[1]);   // '-' et '=' : accents
+          const px = cx + p[0] / 4 * h * 0.8, py = pad + row / 6 * h;
           if (i) g.lineTo(px + 0.01, py); else g.moveTo(px, py);
         });
       }
@@ -544,6 +599,42 @@ const ICONS = {
     g.strokeStyle = c; g.lineWidth = 7; for (const r of [18, 36]) { g.beginPath(); g.arc(4, 0, r, -0.8, 0.8); g.stroke(); }
   },
   mute(g, c) { poly(g, [-42, -14, -24, -14, 0, -36, 0, 36, -24, 14, -42, 14], c); poly(g, [14, -16, 42, 16], null, C.magenta, 8, false); poly(g, [42, -16, 14, 16], null, C.magenta, 8, false); },
+  plasma(g, c) {
+    poly(g, [-46, 30, 30, -46, 46, -30, -30, 46], rgba(c, 0.3), c, 3);
+    poly(g, [-38, 38, 38, -38], null, c, 13, false); poly(g, [-38, 38, 38, -38], null, '#ffffff', 5, false);
+    circle(g, -30, 30, 14, mix(c, '#ffffff', 0.4), '#ffffff', 3);
+  },
+  tesla(g, c) {
+    circle(g, 0, 0, 34, null, c, 6); circle(g, 0, 0, 43, null, rgba(c, 0.5), 3);
+    for (let i = 0; i < 4; i++) { g.save(); g.rotate(i * TAU / 4); circle(g, 0, -34, 9, mix(c, '#ffffff', 0.5), c, 3); g.restore(); }
+    poly(g, [7, -22, -11, 4, 0, 4, -7, 22, 12, -5, 1, -5], '#ffffff', c, 2.5);
+  },
+  storm(g, c) {
+    g.beginPath(); g.arc(-18, -14, 17, Math.PI * 0.6, Math.PI * 1.6); g.arc(4, -26, 20, Math.PI * 1.1, Math.PI * 1.9); g.arc(26, -12, 15, -Math.PI * 0.5, Math.PI * 0.5); g.closePath();
+    g.fillStyle = rgba(c, 0.4); g.fill(); g.strokeStyle = c; g.lineWidth = 4; g.stroke();
+    for (const [x, y] of [[-20, 10], [4, 14], [26, 8]]) poly(g, [x + 5, y, x - 7, y + 18, x + 1, y + 18, x - 5, y + 36, x + 11, y + 13, x + 3, y + 13], '#ffffff', c, 2.5);
+  },
+  chest(g, c) {
+    poly(g, [-42, -6, 42, -6, 38, 36, -38, 36], mix('#141022', c, 0.35), c, 5);
+    poly(g, [-44, -10, -36, -34, 36, -34, 44, -10], mix('#141022', c, 0.6), mix(c, '#ffffff', 0.3), 5);
+    poly(g, [-22, -34, -22, 36], null, c, 4, false); poly(g, [22, -34, 22, 36], null, c, 4, false);
+    poly(g, regular(4, 14), '#ffffff', c, 3);
+  },
+  beacon(g, c) {
+    poly(g, [-18, 44, 0, -8, 18, 44], rgba(c, 0.3), c, 5); poly(g, [-11, 24, 11, 24], null, c, 4, false);
+    circle(g, 0, -14, 8, '#ffffff', c, 3); g.strokeStyle = c; g.lineWidth = 5;
+    for (const rad of [20, 34]) for (const a of [0, Math.PI]) { g.beginPath(); g.arc(0, -14, rad, a - 0.7, a + 0.7); g.stroke(); }
+  },
+  trophy(g, c) {
+    poly(g, [-24, -40, 24, -40, 20, 0, 6, 12, -6, 12, -20, 0], mix('#0b1524', c, 0.6), mix(c, '#ffffff', 0.3), 4);
+    for (const d of [-1, 1]) poly(g, [d * 24, -32, d * 42, -32, d * 36, -8, d * 21, -4], null, c, 5, false);
+    poly(g, [0, 12, 0, 30], null, c, 8, false); poly(g, [-20, 40, -14, 28, 14, 28, 20, 40], c);
+    g.save(); g.translate(0, -16); poly(g, regular(5, 13, -Math.PI / 2, 5.5), '#ffffff'); g.restore();
+  },
+  overdrive(g, c) {
+    for (const d of [-22, 0, 22]) poly(g, [-26, d + 20, 0, d - 6, 26, d + 20], null, d < 0 ? '#ffffff' : c, 9, false);
+  },
+  check(g, c) { poly(g, [-32, 2, -10, 26, 34, -26], null, c, 13, false); },
   prev(g, c) { poly(g, [16, -34, -18, 0, 16, 34], null, c, 11, false); },
   next(g, c) { poly(g, [-16, -34, 18, 0, -16, 34], null, c, 11, false); }
 };
@@ -662,8 +753,8 @@ function drawShip(ship, x, y, size, angle, thrust, time) {
   ctx.restore();
 }
 
-function paintEnemy(g, type, r) {
-  const c = ENEMIES[type].color, light = mix(c, '#ffffff', 0.45);
+function paintEnemy(g, type, r, c = ENEMIES[type].color) {
+  const light = mix(c, '#ffffff', 0.45);
   if (type === 'hunter') {
     for (let i = 0; i < 3; i++) {
       g.save(); g.rotate(i * TAU / 3);
@@ -693,11 +784,11 @@ function paintEnemy(g, type, r) {
     circle(g, 0, 0, r * 0.26, c, '#fff', r * 0.08);
   }
 }
-function enemySprite(type, r, flash) {
-  return centered(`e|${type}|${r}|${flash ? 1 : 0}`, r * 3.8, g => {
-    g.shadowColor = ENEMIES[type].color;
+function enemySprite(type, r, flash, color = ENEMIES[type].color) {
+  return centered(`e|${type}|${r}|${flash ? 1 : 0}|${color}`, r * 3.8, g => {
+    g.shadowColor = color;
     g.shadowBlur = Math.min(14, r * 0.55) * view.scale;
-    paintEnemy(g, type, r);
+    paintEnemy(g, type, r, color);
     if (flash) {
       g.shadowBlur = 0; g.globalCompositeOperation = 'source-atop'; g.globalAlpha = 0.75;
       g.fillStyle = '#fff'; g.fillRect(-r * 2, -r * 2, r * 4, r * 4);
@@ -849,6 +940,21 @@ const SFX = {
   deny: a => a.tone('square', 170, 110, 0.17, 0.09),
   dash: a => { a.burst(500, 5000, 0.24, 0.17, 'bandpass'); a.tone('sine', 260, 1000, 0.2, 0.1); },
   shield: a => { a.tone('sine', 1300, 320, 0.36, 0.2); a.burst(5000, 900, 0.22, 0.09, 'highpass'); },
+  beam: a => { a.tone('sawtooth', rand(150, 165), 140, 0.2, 0.035); a.tone('sine', 620, 580, 0.18, 0.02); },
+  zap: a => { a.burst(6000, 1500, 0.1, 0.06, 'highpass'); a.tone('square', rand(900, 1300), 200, 0.08, 0.03); },
+  hack: a => { a.tone('square', 1200, 1200, 0.04, 0.03); a.tone('square', 1600, 1600, 0.04, 0.03, 0.06); },
+  hacked: a => [440, 554, 659, 880, 1109].forEach((f, i) => a.tone('square', f, f, 0.16, 0.05, i * 0.055)),
+  elite: a => { for (let i = 0; i < 3; i++) { a.tone('sawtooth', 196, 147, 0.3, 0.13, i * 0.33); a.tone('square', 392, 294, 0.3, 0.04, i * 0.33); } },
+  drum: a => { for (let i = 0; i < 10; i++) a.burst(1800, 700, 0.06, 0.03 + i * 0.008, 'bandpass', i * 0.085); },
+  // Ouverture de coffre : arpège ascendant sur trois octaves, accord tenu et scintillement.
+  chest: a => {
+    [0, 4, 7, 11, 12, 16, 19, 23, 24, 28, 31, 36].forEach((n, i) => {
+      const f = 261.6 * Math.pow(2, n / 12);
+      a.tone('triangle', f, f, 0.3, 0.12, i * 0.065); a.tone('square', f * 2, f * 2, 0.12, 0.02, i * 0.065 + 0.03);
+    });
+    [261.6, 392, 493.9, 659.3].forEach(f => a.tone('sawtooth', f, f, 1.5, 0.028, 0.8));
+    a.burst(9000, 5000, 1.3, 0.035, 'highpass', 0.7);
+  },
   enemyShot: a => a.tone('sawtooth', 440, 180, 0.13, 0.045),
   wave: a => { a.tone('sawtooth', 220, 330, 0.28, 0.09); a.tone('sawtooth', 330, 440, 0.32, 0.09, 0.2); },
   alarm: a => { for (let i = 0; i < 4; i++) a.tone('sawtooth', 330, 620, 0.42, 0.15, i * 0.5); },
@@ -860,7 +966,7 @@ const SFX = {
 };
 
 /* ===================== 8. ENTRÉES ET INTERFACE ====================== */
-let state = 'hangar';    // hangar | ships | bestiary | play | levelup | pause | end
+let state = 'hangar';    // hangar | ships | bestiary | play | levelup | reward | pause | end | challenges
 let stateTime = 0;       // temps écoulé dans l'état courant
 let clock = 0;           // horloge visuelle
 let run = null;
@@ -884,7 +990,17 @@ function button(x, y, w, h, action, enabled = true) {
   return { hot: enabled && (over || ui.focus === ui.buttons.length - 1), focus: ui.focus === ui.buttons.length - 1 };
 }
 const inside = (b, p) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
-const buttonAt = p => ui.buttons.find(b => inside(b, p));
+// Au doigt, un bouton proche (14 px d'écran) compte aussi : les cibles restent faciles à toucher.
+function buttonAt(p) {
+  const exact = ui.buttons.find(b => inside(b, p));
+  if (exact || !pointer.touch) return exact;
+  let best, bestDist = 14 / view.css;
+  for (const b of ui.buttons) {
+    const d = Math.hypot(Math.max(b.x - p.x, 0, p.x - b.x - b.w), Math.max(b.y - p.y, 0, p.y - b.y - b.h));
+    if (d < bestDist) { bestDist = d; best = b; }
+  }
+  return best;
+}
 function activate(b) {
   // Courte protection : évite de choisir une carte par accident à l'ouverture.
   if (state === 'levelup' && stateTime < 0.35) return;
@@ -913,6 +1029,7 @@ window.addEventListener('keydown', e => {
     if (n && stateTime >= 0.35) { chooseCard(n - 1); return; }
     if (key === 'r') { reroll(); return; }
   }
+  if (state === 'reward') { if (key === 'enter' || key === 'escape' || e.code === 'Space') closeReward(); return; }
   if (key === 'escape' || (key === 'p' && state === 'pause')) {
     if (state === 'pause') resumeGame();
     else if (state !== 'hangar' && state !== 'levelup') goHangar();
@@ -922,7 +1039,7 @@ window.addEventListener('keydown', e => {
   if (key === 'enter' || e.code === 'Space') {
     const b = ui.buttons[ui.focus];
     if (b) activate(b);
-    else if (state === 'hangar' && key === 'enter') launch();
+    else if (state === 'hangar' && key === 'enter' && save.owned[save.ship]) launch();
   } else if (dir || e.code === 'Tab') {
     const back = dir === 'l' || dir === 'u' || (e.code === 'Tab' && e.shiftKey), n = ui.buttons.length;
     if (n) ui.focus = ui.focus < 0 ? (back ? n - 1 : 0) : (ui.focus + (back ? n - 1 : 1)) % n;
@@ -989,7 +1106,7 @@ function resumeGame() { audio.play('click'); setState('play'); }
 function goHangar() { audio.play('click'); run = null; setState('hangar'); }
 
 /* ======================== 9. PARTIE : LOGIQUE ======================= */
-function newRun() {
+function newRun(overdrive) {
   const ship = SHIPS[save.ship];
   const levels = {};
   CARDS.forEach(c => { levels[c.id] = 0; });
@@ -997,15 +1114,17 @@ function newRun() {
     ship, levels, overload: 0, t: 0, wave: 1, kills: 0, credits: 0, banked: 0,
     level: 1, xp: 0, xpNeed: xpFor(1), pending: 0, cards: [],
     enemies: [], shots: [], orbs: [], gems: [], coins: [], parts: [], rings: [], numbers: [], bolts: [],
+    overdrive, mult: overdrive ? 2 : 1, evo: {}, buffs: {}, chests: [], openChest: null, reward: null,
+    eliteIndex: 0, beacon: null, beaconCd: 40, statKills: 0, toast: null, announced: new Set(CHALLENGES.filter(isComplete).map(c => c.id)),
     boss: null, over: null, overTime: 0, shake: 0, camX: 0, camY: 0, hurtFlash: 0, slow: 1, banner: null,
     spawn: { swarm: 0.4, hunter: 7, artillery: 4, tank: 3 },
     p: { x: 0, y: 0, vx: 0, vy: 0, ang: 0, hp: 1, max: 1, r: 15, inv: 1.5, fireCd: 0.3, fireMax: 0.3, volley: 0,
          dash: 0, dashCd: 0, dashX: 0, dashY: 0, shield: ship.id === 'titan', shieldCd: 0,
-         droneAng: 0, auraCd: 0, thrust: 0, trail: 0 }
+         droneAng: 0, auraCd: 0, thrust: 0, beamOn: 0, beamLen: 0, beamCd: 0, beamTick: 0, teslaCd: 0 }
   };
   recalc();
   run.p.hp = run.p.max;
-  banner('VAGUE 1', 'SURVIVEZ 12 MINUTES', C.cyan);
+  banner(overdrive ? 'OVERDRIVE' : 'VAGUE 1', overdrive ? 'ENNEMIS +40% | CRÉDITS x2' : 'SURVIVEZ 12 MINUTES', overdrive ? C.magenta : C.cyan);
 }
 // Courbe d'XP : quadratique au début, puis linéaire à partir du niveau 14 pour garder
 // un rythme soutenu de montées de niveau en milieu de partie.
@@ -1022,15 +1141,18 @@ const surge = () => clamp((run.t - 180) / 210, 0, 1);
 function recalc() {
   const p = run.p, L = run.levels, m = save.meta, s = run.ship;
   p.max = s.hp + m.hp * 15;
-  p.power = (1 + m.dmg * 0.1) * (1 + run.overload * 0.06);
+  p.power = (1 + m.dmg * 0.1) * (1 + run.overload * 0.06) * (run.buffs.power ? 1.75 : 1);
   p.dmg = s.dmg * p.power * (1 + L.pierce * 0.1);
   p.speed = 225 * s.speed * (1 + m.speed * 0.08) * (1 + L.speed * 0.08);
-  p.magnet = 95 * (1 + m.magnet * 0.15) * (1 + L.magnet * 0.35);
+  p.magnet = 95 * (1 + m.magnet * 0.15) * (1 + L.magnet * 0.35) * (run.evo.drones ? 1.5 : 1);
+  if (run.buffs.magnet) p.magnet = 1e5;
   p.xpGain = (1 + m.xp * 0.12) * (1 + L.magnet * 0.05);
-  p.cooldown = s.cooldown * Math.pow(0.9, L.double) / (1 + L.rate * 0.15);
+  p.cooldown = s.cooldown * Math.pow(0.9, L.double) / (1 + L.rate * 0.15) / (run.buffs.rate ? 2 : 1);
   p.guns = s.guns + L.double;
   p.pierce = L.pierce;
   p.drones = m.drone + (L.drones ? L.drones + 1 : 0);
+  p.orbit = run.evo.drones ? 128 : 92;
+  p.auraR = L.aura ? auraRadius(L.aura) * (run.evo.aura ? 1.3 : 1) : 0;
 }
 function banner(title, sub, color) { run.banner = { title, sub, color, t: 0 }; }
 function shake(power) { run.shake = Math.max(run.shake, reducedMotion ? power * 0.2 : power); }
@@ -1067,7 +1189,7 @@ function buildGrid() {
 }
 // Appelle fn pour chaque ennemi vivant touchant le disque ; fn renvoie true pour arrêter.
 function eachNear(x, y, r, fn) {
-  const reach = r + 34;
+  const reach = r + 54;   // rayon du plus gros ennemi (élite)
   const x0 = Math.floor((x - reach) / CELL), x1 = Math.floor((x + reach) / CELL);
   const y0 = Math.floor((y - reach) / CELL), y1 = Math.floor((y + reach) / CELL);
   for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
@@ -1087,8 +1209,8 @@ const threat = () => run.t / 60;   // minutes écoulées
 function spawnEnemy(type, x, y) {
   if (run.enemies.length >= MAX_ENEMIES) return;
   const d = ENEMIES[type], k = 1 + threat() * 0.11 + Math.pow(threat() / 12, 2) * 0.9;
-  const hp = d.hp * k * (1 + surge() * SURGE_HP);
-  run.enemies.push({ type, x, y, vx: 0, vy: 0, r: d.r, hp, max: hp, ang: rand(0, TAU), speed: d.speed * (1 + threat() * 0.018) * rand(0.93, 1.07),
+  const od = run.overdrive ? OVERDRIVE : 1, hp = d.hp * k * (1 + surge() * SURGE_HP) * od;
+  run.enemies.push({ type, x, y, vx: 0, vy: 0, r: d.r, hp, max: hp, ang: rand(0, TAU), speed: d.speed * (1 + threat() * 0.018) * rand(0.93, 1.07) * od,
     flash: 0, stun: 0, droneCd: 0, cd: rand(1.5, 3), burst: 0, charge: 0, side: Math.random() < 0.5 ? -1 : 1, dead: false });
 }
 function spawnGroup(type, count, angle = rand(0, TAU)) {
@@ -1106,6 +1228,15 @@ function spawnRing(type, count) {
   const R = spawnRadius();
   for (let i = 0; i < count; i++) { const a = i / count * TAU; spawnEnemy(type, run.p.x + Math.cos(a) * R, run.p.y + Math.sin(a) * R); }
 }
+function spawnElite() {
+  const def = ELITES[run.eliteIndex++], d = ENEMIES[def.type], a = rand(0, TAU), R = spawnRadius(), od = run.overdrive ? OVERDRIVE : 1;
+  run.enemies.push({ type: def.type, elite: def.name, x: run.p.x + Math.cos(a) * R, y: run.p.y + Math.sin(a) * R, vx: 0, vy: 0, r: 48,
+    hp: def.hp * od, max: def.hp * od, ang: 0, speed: Math.max(95, Math.min(150, d.speed)) * od,
+    flash: 0, stun: 0, droneCd: 0, cd: 2, burst: 0, charge: 0, side: 1, powerCd: 4, dead: false });
+  banner('ÉLITE DORÉ', def.name, C.gold);
+  audio.play('elite');
+  shake(8);
+}
 function director(dt) {
   if (run.boss) return;
   if (run.t >= RUN_TIME) { startBoss(); return; }
@@ -1116,6 +1247,7 @@ function director(dt) {
     banner(`VAGUE ${w}`, w === WAVES ? "L'OMEGA CORE APPROCHE" : w % 3 === 0 ? 'ENCERCLEMENT !' : "L'ESSAIM SE RENFORCE", w === WAVES ? C.magenta : C.cyan);
     if (w % 3 === 0) spawnRing(w >= 6 ? 'hunter' : 'swarm', 18 + w * 3);
   }
+  if (run.eliteIndex < ELITES.length && run.t >= (run.eliteIndex + 1) * ELITE_EVERY) spawnElite();
   const s = run.spawn, calm = run.enemies.length < 6 ? 2.5 : 1;   // relance si l'arène est vide
   const rate = 1 + surge() * SURGE_RATE;
   s.swarm -= dt * calm * rate; s.hunter -= dt * calm * rate;
@@ -1141,6 +1273,7 @@ function killEnemy(e) {
   const d = ENEMIES[e.type], big = e.type === 'tank';
   e.dead = true;
   run.kills++;
+  if (e.elite) killElite(e);
   explode(e.x, e.y, d.color, big ? 34 : e.type === 'swarm' ? 7 : 14, big ? 420 : 260);
   ring(e.x, e.y, e.r * (big ? 3.4 : 2.2), d.color, big ? 0.5 : 0.3);
   audio.play(big ? 'bigKill' : 'kill', 0.045);
@@ -1151,11 +1284,23 @@ function killEnemy(e) {
   dropGem(e.x, e.y, d.xp);
   if (Math.random() < d.coin) dropCoin(e.x, e.y, Math.round(d.coinVal * (1 + run.wave * 0.05)));
 }
+function killElite(e) {
+  save.stats.elites++;
+  explode(e.x, e.y, C.gold, 90, 640);
+  for (let i = 1; i < 4; i++) ring(e.x, e.y, i * 110, C.gold, 0.4 + i * 0.15);
+  shake(16);
+  audio.play('bigKill');
+  for (let i = 0; i < 6; i++) dropCoin(e.x, e.y, 10);
+  dropGem(e.x, e.y, 30);
+  run.chests.push({ x: e.x, y: e.y, t: 0, dead: false });
+  banner('ÉLITE ABATTU', 'RÉCUPÉREZ LE COFFRE NÉON', C.gold);
+}
 function dropGem(x, y, value) {
   if (run.gems.length >= MAX_GEMS) { const g = pick(run.gems); g.value += value; return; }
   run.gems.push({ x, y, value, vx: rand(-50, 50), vy: rand(-50, 50), pull: 0, dead: false });
 }
 function dropCoin(x, y, value) {
+  value *= run.mult;
   run.coins.push({ x, y, value, vx: rand(-80, 80), vy: rand(-80, 80), pull: 0, dead: false });
 }
 function hurtPlayer(value) {
@@ -1251,7 +1396,8 @@ function updatePlayer(dt) {
     const aim = Math.atan2(target.y + (target.vy || 0) * lead - p.y, target.x + (target.vx || 0) * lead - p.x);
     face = aim + Math.PI / 2;
     p.fireCd -= dt;
-    if (p.fireCd <= 0) {
+    if (run.evo.double) p.fireCd = 0;
+    else if (p.fireCd <= 0) {
       const fan = run.ship.id === 'falcon' && ++p.volley % 4 === 0;
       for (let i = 0; i < p.guns; i++) { const o = i - (p.guns - 1) / 2; shoot(aim + o * 0.04, o * 13, 1); }
       if (fan) for (const a of [-0.6, -0.4, -0.2, 0.2, 0.4, 0.6]) shoot(aim + a, 0, 0.7);
@@ -1263,6 +1409,8 @@ function updatePlayer(dt) {
     if (m.x || m.y) face = Math.atan2(m.y, m.x) + Math.PI / 2;
   }
   p.ang += angleDiff(p.ang, face) * (1 - Math.exp(-dt * 14));
+
+  if (run.evo.double) updatePlasma(dt, Boolean(target));
 
   // Drones orbitaux
   if (p.drones) {
@@ -1279,6 +1427,7 @@ function updatePlayer(dt) {
       });
       if (run.boss) bossHit(pos.x, pos.y, 17, dmg * dt * 3, false, true);
     }
+    if (run.evo.drones) updateTesla(dt, dmg);
   }
   // Aura électrique : une impulsion toutes les 0,5 s
   if (run.levels.aura) {
@@ -1286,18 +1435,72 @@ function updatePlayer(dt) {
     if (p.auraCd <= 0) {
       p.auraCd = 0.5;
       const lvl = run.levels.aura, dmg = auraDps(lvl) * p.power * 0.5;
-      eachNear(p.x, p.y, auraRadius(lvl), e => {
-        if (Math.random() * 100 < auraStun(lvl) * 0.5) e.stun = 0.45;
+      eachNear(p.x, p.y, p.auraR, e => {
+        if (!e.elite && Math.random() * 100 < auraStun(lvl) * 0.5) e.stun = 0.45;
         if (run.bolts.length < 14) run.bolts.push({ x0: p.x, y0: p.y, x1: e.x, y1: e.y, t: 0.14 });
         hurtEnemy(e, dmg, false, true);
       });
-      if (run.boss) bossHit(p.x, p.y, auraRadius(lvl), dmg, false, true);
+      if (run.boss) bossHit(p.x, p.y, p.auraR, dmg, false, true);
+      if (run.evo.aura) stormStrikes(dmg * 3);
     }
   }
 }
+// Fusion CANON + CADENCE : faisceau qui touche tout ce qu'il traverse, dix fois par seconde.
+function updatePlasma(dt, firing) {
+  const p = run.p, a = p.ang - Math.PI / 2, nx = Math.cos(a), ny = Math.sin(a);
+  p.beamOn = clamp(p.beamOn + (firing ? dt : -dt) * 8, 0, 1);
+  p.beamCd -= dt;
+  if (!firing || p.beamCd > 0) return;
+  p.beamCd = 0.1;
+  p.beamTick++;
+  audio.play('beam', 0.18);
+  const base = p.dmg * p.guns / p.cooldown * 0.1 * 0.75, quiet = p.beamTick % 3 !== 0;
+  let len = 760;
+  if (run.boss) {
+    const d = rollDamage(base);
+    for (let k = 36; k < len; k += 14) {
+      if (bossHit(p.x + nx * k, p.y + ny * k, 12, d.value, d.crit, false)) { len = k; explode(p.x + nx * k, p.y + ny * k, C.pink, 3, 240); break; }
+    }
+  }
+  for (const e of run.enemies) {
+    const dx = e.x - p.x, dy = e.y - p.y, along = dx * nx + dy * ny;
+    if (e.dead || along < 0 || along > len + e.r || Math.abs(dy * nx - dx * ny) > e.r + 15) continue;
+    const d = rollDamage(base);
+    particle(e.x, e.y, nx * 200 + rand(-120, 120), ny * 200 + rand(-120, 120), 0.25, C.pink, 2.5);
+    hurtEnemy(e, d.value, d.crit, quiet);
+  }
+  p.beamLen = len;
+}
+// Fusion DRONES + AIMANT : l'orbite entière devient une arme.
+function updateTesla(dt, dmg) {
+  const p = run.p;
+  p.teslaCd -= dt;
+  if (p.teslaCd > 0) return;
+  p.teslaCd = 0.25;
+  eachNear(p.x, p.y, p.orbit + 22, e => {
+    if (Math.hypot(e.x - p.x, e.y - p.y) + e.r < p.orbit - 22) return;
+    if (!e.elite) e.stun = Math.max(e.stun, 0.12);
+    hurtEnemy(e, dmg * 0.45, false, true);
+    audio.play('zap', 0.12);
+  });
+  if (run.boss) bossHit(p.x, p.y, p.orbit + 10, dmg * 0.45, false, true);
+}
+// Fusion AURA + PROPULSEURS : la foudre frappe des cibles au hasard à l'écran.
+function stormStrikes(dmg) {
+  const p = run.p, hw = view.w / 2, hh = view.h / 2;
+  const seen = run.enemies.filter(e => !e.dead && Math.abs(e.x - p.x - run.camX) < hw && Math.abs(e.y - p.y - run.camY) < hh);
+  const strike = (x, y) => { run.bolts.push({ x0: x + rand(-50, 50), y0: y - 280, x1: x, y1: y, t: 0.18 }); ring(x, y, 46, C.violet, 0.25); audio.play('zap', 0.1); };
+  for (let i = 0; i < 6 && seen.length; i++) {
+    const e = seen.splice(randInt(0, seen.length - 1), 1)[0];
+    strike(e.x, e.y);
+    hurtEnemy(e, dmg, false, false);
+  }
+  const b = run.boss;
+  if (b && bossHit(b.x, b.y, 10, dmg * 2, false, true)) strike(b.x, b.y);
+}
 function dronePos(i) {
   const p = run.p, a = p.droneAng + i / p.drones * TAU;
-  return { x: p.x + Math.cos(a) * 92, y: p.y + Math.sin(a) * 92, a };
+  return { x: p.x + Math.cos(a) * p.orbit, y: p.y + Math.sin(a) * p.orbit, a };
 }
 
 /* --- Ennemis --- */
@@ -1314,7 +1517,8 @@ function updateEnemies(dt) {
     if (e.stun > 0) { e.stun -= dt; e.vx = e.vy = 0; }
     else {
       const nx = dx / dist, ny = dy / dist;
-      let tx = nx, ty = ny, sp = e.speed, turn = 5;
+      let tx = nx, ty = ny, sp = e.speed * (run.buffs.stasis ? 0.45 : 1), turn = 5;
+      if (e.elite) elitePower(e, dt);
       if (e.type === 'hunter') {
         e.cd -= dt;
         if (e.charge > 0) { e.charge -= dt; sp *= 1.85; turn = 0.5; }
@@ -1341,7 +1545,7 @@ function updateEnemies(dt) {
       e.vx += (tx * sp - e.vx) * k; e.vy += (ty * sp - e.vy) * k;
     }
     e.x += e.vx * dt; e.y += e.vy * dt;
-    if (dist < e.r + p.r) hurtPlayer(ENEMIES[e.type].dmg * (1 + run.wave * 0.06) * (1 + surge() * SURGE_DMG));
+    if (dist < e.r + p.r) hurtPlayer(ENEMIES[e.type].dmg * (e.elite ? 1.5 : 1) * (1 + run.wave * 0.06) * (1 + surge() * SURGE_DMG));
   }
   buildGrid();
   // Séparation douce entre ennemis pour éviter les superpositions.
@@ -1357,6 +1561,17 @@ function updateEnemies(dt) {
       }
     }
   }
+}
+// Attaque spéciale des élites : couronne d'orbes, et renforts pour la Reine.
+function elitePower(e, dt) {
+  e.powerCd -= dt;
+  if (e.powerCd > 0) return;
+  e.powerCd = 4.5;
+  const n = 12, o = rand(0, TAU);
+  for (let i = 0; i < n; i++) orb(e.x, e.y, o + i / n * TAU, 170, 16 * (1 + run.wave * 0.06), C.gold, 4);
+  if (e.type === 'swarm') for (let i = 0; i < 7; i++) spawnEnemy('swarm', e.x + rand(-60, 60), e.y + rand(-60, 60));
+  ring(e.x, e.y, 110, C.gold, 0.4);
+  audio.play('enemyShot', 0.08);
 }
 function orb(x, y, angle, speed, dmg, color, life) {
   if (run.orbs.length < 420) run.orbs.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, dmg, color, life, dead: false });
@@ -1416,6 +1631,11 @@ function updateLoot(dt) {
     pullIn(g, takeGem);
   }
   for (const c of run.coins) pullIn(c, takeCoin);
+  for (const c of run.chests) {
+    c.t += dt;
+    if (Math.random() < dt * 14) particle(c.x + rand(-26, 26), c.y + rand(-10, 16), rand(-15, 15), rand(-130, -50), 0.7, C.gold, 2.5);
+    if (c.t > 0.5 && Math.hypot(c.x - p.x, c.y - p.y) < 58) { c.dead = true; run.openChest = c; }
+  }
 }
 function takeGem(g) {
   run.xp += g.value * run.p.xpGain;
@@ -1431,6 +1651,9 @@ function takeCoin(c) { run.credits += c.value; audio.play('coin', 0.07); }
 
 /* --- Montée de niveau --- */
 function openLevelUp() {
+  // Une fusion prête se déclenche d'office, avant le choix des cartes.
+  const evo = readyEvolution();
+  if (evo) { openReward('fusion', [evolve(evo)], 0); return; }
   run.pending--;
   drawCards();
   audio.play('level');
@@ -1442,6 +1665,8 @@ function drawCards() {
   const pool = CARDS.map(card => {
     let weight = RARITY[card.rarity].weight;
     if (card.id === 'repair') weight = run.p.hp / run.p.max < 0.5 ? 16 : run.p.hp / run.p.max < 0.95 ? 6 : 0.5;
+    // Coup de pouce vers le passif qui manque à une arme déjà avancée.
+    if (EVOLUTIONS.some(v => v.passive === card.id && run.levels[v.weapon] >= 3 && !run.levels[card.id])) weight *= 2;
     if (isMaxed(card)) weight = 1;
     return { card, weight };
   });
@@ -1455,13 +1680,130 @@ function drawCards() {
 function chooseCard(i) {
   const card = run.cards[i];
   if (!card) return;
-  if (card.id === 'repair') { run.p.hp = Math.min(run.p.max, run.p.hp + run.p.max * 0.3); run.levels.repair++; }
-  else if (isMaxed(card)) run.overload++;
-  else run.levels[card.id]++;
-  recalc();
+  applyCard(card);
   run.p.inv = Math.max(run.p.inv, 0.7);
   audio.play('select');
   if (run.pending > 0) openLevelUp(); else setState('play');
+}
+// Applique une carte et renvoie sa fiche pour l'écran de coffre.
+function applyCard(card) {
+  const maxed = isMaxed(card), rar = RARITY[card.rarity];
+  const item = { icon: card.icon, color: rar.color, name: card.name, sub: maxed ? '+6% DÉGÂTS GLOBAUX' : card.bonus(run.levels[card.id] + 1).split(' | ')[0] };
+  if (card.id === 'repair') { run.p.hp = Math.min(run.p.max, run.p.hp + run.p.max * 0.3); run.levels.repair++; }
+  else if (maxed) run.overload++;
+  else { run.levels[card.id]++; item.level = `NIVEAU ${run.levels[card.id]}`; }
+  recalc();
+  return item;
+}
+
+/* --- Fusions, coffres et récompenses --- */
+const readyEvolution = () => EVOLUTIONS.find(v => !run.evo[v.weapon] && run.levels[v.weapon] >= EVO_LEVEL && run.levels[v.passive] > 0);
+function evolve(evo) {
+  run.evo[evo.weapon] = true;
+  recalc();
+  return { icon: evo.icon, color: evo.color, name: evo.name, sub: evo.desc, level: 'ARME ULTIME', evo: true };
+}
+function takeChest() {
+  run.openChest = null;
+  const roll = Math.random(), items = [], evo = readyEvolution();
+  if (evo) items.push(evolve(evo));
+  const count = Math.max(items.length, roll < 0.5 ? 1 : roll < 0.83 ? 2 : 3);
+  while (items.length < count) {
+    const pool = CARDS.filter(c => c.id === 'repair' ? run.p.hp < run.p.max * 0.7 : !isMaxed(c));
+    items.push(applyCard(pick(pool.length ? pool : CARDS.filter(c => c.id !== 'repair'))));
+  }
+  const credits = (50 + run.eliteIndex * 25) * run.mult;
+  run.credits += credits;
+  openReward('chest', items, credits);
+}
+// Les gains sont déjà acquis à l'ouverture : l'écran ne fait que les révéler.
+function openReward(kind, items, credits) {
+  run.reward = { kind, items, credits, opened: false, sparks: [] };
+  audio.play('drum');
+  setState('reward');
+}
+const REWARD_OPEN = 0.95;
+function updateReward(dt) {
+  const w = run.reward;
+  if (!w.opened && stateTime >= REWARD_OPEN) {
+    w.opened = true;
+    audio.play('chest');
+    const colors = [C.gold, C.cyan, C.pink, C.emerald, '#ffffff'], n = reducedMotion ? 30 : 150;
+    for (let i = 0; i < n; i++) {
+      const a = rand(-Math.PI, 0), v = rand(150, 780);
+      w.sparks.push({ x: 672, y: 300, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.8, 2), color: pick(colors), size: rand(2, 5) });
+    }
+  }
+  for (const q of w.sparks) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 620 * dt; q.vx *= 1 - dt; q.life -= dt; }
+  w.sparks = w.sparks.filter(q => q.life > 0);
+}
+// Premier appui : ouvre tout de suite ; second appui : reprend la partie.
+function closeReward() {
+  if (stateTime < 0.35) return;
+  if (!run.reward.opened) { stateTime = REWARD_OPEN; return; }
+  if (stateTime < REWARD_OPEN + 0.6) return;
+  audio.play('select');
+  leaveReward();
+}
+function leaveReward() {
+  run.reward = null;
+  run.p.inv = Math.max(run.p.inv, 0.9);
+  if (run.pending > 0) openLevelUp(); else setState('play');
+}
+
+/* --- Balises de piratage et bonus temporaires --- */
+function updateEvents(dt) {
+  for (const id of Object.keys(run.buffs)) {
+    run.buffs[id] -= dt;
+    if (run.buffs[id] <= 0) { delete run.buffs[id]; recalc(); }
+  }
+  const p = run.p, b = run.beacon;
+  if (!b) {
+    if (run.boss || run.t > RUN_TIME - 30) return;
+    run.beaconCd -= dt;
+    if (run.beaconCd > 0) return;
+    const a = rand(0, TAU), d = rand(750, 1000);
+    run.beacon = { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d, progress: 0, life: BEACON_LIFE, inside: false };
+    banner('BALISE DÉTECTÉE', `TENEZ LA ZONE ${HACK_TIME} SECONDES`, C.emerald);
+    audio.play('hacked');
+    return;
+  }
+  b.inside = Math.hypot(b.x - p.x, b.y - p.y) < HACK_RADIUS;
+  if (b.inside) { b.progress += dt; audio.play('hack', 0.9); }
+  else { b.progress = Math.max(0, b.progress - dt * 0.5); b.life -= dt; }
+  if (b.progress >= HACK_TIME) {
+    const id = pick(Object.keys(BUFFS));
+    run.buffs[id] = BUFF_TIME;
+    save.stats.beacons++;
+    recalc();
+    explode(b.x, b.y, C.emerald, 60, 560); ring(b.x, b.y, 320, C.emerald, 0.8); shake(8);
+    banner(BUFFS[id].name, `BONUS ACTIF ${BUFF_TIME} SECONDES`, BUFFS[id].color);
+    audio.play('hacked');
+  }
+  if (b.progress >= HACK_TIME || b.life <= 0 || run.boss) { run.beacon = null; run.beaconCd = 45; }
+}
+
+/* --- Statistiques et défis --- */
+function trackStats() {
+  const st = save.stats;
+  st.kills += run.kills - run.statKills;
+  run.statKills = run.kills;
+  st.bestTime = Math.max(st.bestTime, Math.floor(run.t));
+  st.bestLevel = Math.max(st.bestLevel, run.level);
+  st.bestFusions = Math.max(st.bestFusions, Object.keys(run.evo).length);
+  for (const c of CHALLENGES) {
+    if (run.announced.has(c.id) || !isComplete(c)) continue;
+    run.announced.add(c.id);
+    run.toast = { text: `DÉFI RÉUSSI : ${c.name}`, t: 0 };
+    audio.play('buy');
+  }
+}
+function claimChallenge(c) {
+  if (save.claimed[c.id] || !isComplete(c)) return;
+  save.claimed[c.id] = true;
+  save.credits += c.reward;
+  audio.play('chest');
+  persist();
 }
 function reroll() {
   if (run.credits < REROLL_COST) { audio.play('deny'); return; }
@@ -1472,11 +1814,12 @@ function reroll() {
 
 /* --- Fin de partie --- */
 function earned() {
-  return run.credits + Math.floor(run.kills / 10) + (run.over === 'win' ? VICTORY_BONUS + BOSS_BONUS : 0);
+  return run.credits + (Math.floor(run.kills / 10) + (run.over === 'win' ? VICTORY_BONUS + BOSS_BONUS : 0)) * run.mult;
 }
 // Verse en banque la différence depuis le dernier versement : appelable plusieurs fois.
 function bankRun() {
   if (!run) return;
+  trackStats();
   const total = earned();
   save.credits = Math.max(0, save.credits + total - run.banked);
   run.banked = total;
@@ -1488,10 +1831,10 @@ function finishRun() {
   if (run.over === 'win') audio.play('win');
   setState('end');
 }
-function launch() {
+function launch(overdrive = false) {
   audio.unlock();
   audio.play('select');
-  newRun();
+  newRun(overdrive);
   setState('play');
 }
 
@@ -1504,15 +1847,17 @@ function update(dt) {
   } else run.t += dt;
 
   if (run.over !== 'lose') updatePlayer(dt);
-  if (!run.over) director(dt);
+  if (!run.over) { director(dt); updateEvents(dt); }
   updateEnemies(dt);
   updateProjectiles(dt);
   if (run.boss) updateBoss(dt);
   updateCamera(dt);
   updateLoot(dt);
   updateEffects(dt);
-  for (const list of [run.enemies, run.shots, run.orbs, run.gems, run.coins, run.parts, run.rings]) sweep(list);
-  if (run.pending > 0 && !run.over) openLevelUp();
+  for (const list of [run.enemies, run.shots, run.orbs, run.gems, run.coins, run.chests, run.parts, run.rings]) sweep(list);
+  trackStats();
+  if (run.over) return;
+  if (run.openChest) takeChest(); else if (run.pending > 0) openLevelUp();
 }
 // Pendant le boss, la caméra se décale vers lui pour garder le combat lisible.
 function updateCamera(dt) {
@@ -1532,15 +1877,16 @@ function updateEffects(dt) {
   run.shake *= Math.exp(-dt * 7);
   run.hurtFlash = Math.max(0, run.hurtFlash - dt * 2.5);
   if (run.banner && (run.banner.t += dt) > 2.8) run.banner = null;
+  if (run.toast && (run.toast.t += dt) > 4) run.toast = null;
 }
 
 /* ======================= 10. BOSS : OMEGA CORE ====================== */
-const BOSS_HP = 120000, BOSS_PHASE2 = 0.6, SHIELD_DIST = 200, SHIELD_HALF = 0.3;
+const BOSS_HP = 160000, BOSS_PHASE2 = 0.6, SHIELD_DIST = 200, SHIELD_HALF = 0.3;
 
 function startBoss() {
-  const p = run.p;
+  const p = run.p, hp = BOSS_HP * (run.overdrive ? OVERDRIVE : 1);
   for (const e of run.enemies) { e.dead = true; explode(e.x, e.y, ENEMIES[e.type].color, 5, 240); dropGem(e.x, e.y, ENEMIES[e.type].xp); }
-  run.boss = { x: p.x, y: p.y - spawnRadius() - 100, vx: 0, vy: 0, r: 118, hp: BOSS_HP, max: BOSS_HP, phase: 1, intro: 3, ang: 0, flash: 0,
+  run.boss = { x: p.x, y: p.y - spawnRadius() - 100, vx: 0, vy: 0, r: 118, hp, max: hp, phase: 1, intro: 3, ang: 0, flash: 0,
     drones: [], shields: [], beams: null, pattern: 0, timer: 1, shot: 0, spin: 0, ringCd: 2, summon: 8, dying: 0, dead: false, numCd: 0, numSum: 0 };
   bossGuard();
   banner('ALERTE', "OMEGA CORE EN APPROCHE", C.magenta);
@@ -1591,7 +1937,10 @@ function bossHit(x, y, r, dmg, crit, quiet) {
   }
   if (b.hp <= 0) {
     b.hp = 0; b.dying = 0.001; b.beams = null;
-    run.over = 'win'; run.kills++; run.slow = 0.4;
+    run.over = 'win'; run.kills++;
+    save.stats.wins++;
+    if (run.overdrive) save.stats.overdriveWins++;
+    run.slow = 0.4;
     run.orbs.forEach(o => { o.dead = true; });
     run.enemies.forEach(e => { e.dead = true; explode(e.x, e.y, ENEMIES[e.type].color, 6, 240); });
     audio.play('bossBoom'); shake(26);
@@ -1624,7 +1973,7 @@ function updateBoss(dt) {
     b.x += (p.x - b.x) * k; b.y += (p.y - 285 - b.y) * k;
   } else {
     // Poursuite lente, accélérée si le joueur s'enfuit.
-    const want = dist > 700 ? 340 : dist > 330 ? (b.beams ? 25 : 75) : dist < 230 ? -20 : 0, k = 1 - Math.exp(-dt * 2);
+    const want = (dist > 700 ? 340 : dist > 330 ? (b.beams ? 25 : 75) : dist < 230 ? -20 : 0) * (run.overdrive ? OVERDRIVE : 1), k = 1 - Math.exp(-dt * 2);
     b.vx += (dx / dist * want - b.vx) * k; b.vy += (dy / dist * want - b.vy) * k;
     b.x += b.vx * dt; b.y += b.vy * dt;
     bossAttack(dt);
@@ -1742,8 +2091,9 @@ function drawWorld() {
   ctx.save();
   ctx.translate(-camX, -camY);
 
+  if (run.beacon) drawBeacon(run.beacon);
   if (run.levels.aura && run.over !== 'lose') {
-    const r = auraRadius(run.levels.aura) * (1 + Math.sin(run.t * 6) * 0.015);
+    const r = p.auraR * (1 + Math.sin(run.t * 6) * 0.015);
     glow(p.x, p.y, r * 1.25, C.violet, 0.2);
     ctx.strokeStyle = rgba(C.violet, 0.5); ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.stroke();
@@ -1757,21 +2107,26 @@ function drawWorld() {
     if (c.pull) streak(c, C.gold);
     ctx.save(); ctx.translate(c.x, c.y); ctx.scale(0.35 + 0.65 * Math.abs(Math.cos(clock * 3 + c.x)), 1); icon('coin', 0, 0, 19, C.gold); ctx.restore();
   }
+  for (const c of run.chests) if (seen(c, 60)) {
+    glow(c.x, c.y, 95 + Math.sin(clock * 5) * 10, C.gold, 0.5);
+    icon('chest', c.x, c.y + Math.sin(clock * 3) * 4, 62, C.gold, 9);
+  }
   for (const e of run.enemies) if (seen(e, 60)) {
     if (e.type === 'hunter') { // sillage
       ctx.strokeStyle = rgba(C.red, e.charge > 0 ? 0.6 : 0.22); ctx.lineWidth = e.charge > 0 ? 7 : 4;
       ctx.beginPath(); ctx.moveTo(e.x, e.y); ctx.lineTo(e.x - e.vx * 0.2, e.y - e.vy * 0.2); ctx.stroke();
     }
-    blit(enemySprite(e.type, e.r, e.flash > 0), e.x, e.y, e.ang);
+    if (e.elite) glow(e.x, e.y, e.r * 2.3, C.gold, 0.4 + Math.sin(clock * 6) * 0.1);
+    blit(e.elite ? enemySprite(e.type, e.r, e.flash > 0, C.amber) : enemySprite(e.type, e.r, e.flash > 0), e.x, e.y, e.ang);
     if (e.stun > 0) lightning(e.x - e.r, e.y, e.x + e.r, e.y, C.violet, 1.2, 8);
-    if (e.type === 'tank' && e.hp < e.max) {
+    if (e.type === 'tank' && !e.elite && e.hp < e.max) {
       ctx.fillStyle = '#1a1030'; ctx.fillRect(e.x - 26, e.y - 50, 52, 5);
       ctx.fillStyle = C.violet; ctx.fillRect(e.x - 26, e.y - 50, 52 * e.hp / e.max, 5);
     }
   }
   if (run.boss) drawBoss();
   for (const s of run.shots) if (seen(s, 40)) blit(shotSprite(run.ship), s.x, s.y, s.ang);
-  if (run.over !== 'lose') drawPlayer();
+  if (run.over !== 'lose') { if (p.beamOn > 0) drawPlasma(); drawPlayer(); }
   for (const o of run.orbs) if (seen(o, 30)) blit(orbSprite(o.color), o.x, o.y);
 
   ctx.globalCompositeOperation = 'lighter';
@@ -1806,6 +2161,46 @@ function streak(o, color) {
   ctx.strokeStyle = rgba(color, 0.35); ctx.lineWidth = 7; ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(o.x - o.vx * 0.07, o.y - o.vy * 0.07); ctx.stroke();
 }
+function drawPlasma() {
+  const p = run.p, a = p.ang - Math.PI / 2, nx = Math.cos(a), ny = Math.sin(a), w = p.beamOn * (1 + Math.sin(clock * 60) * 0.12);
+  const x0 = p.x + nx * 34, y0 = p.y + ny * 34, x1 = p.x + nx * p.beamLen, y1 = p.y + ny * p.beamLen;
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  for (const [size, color] of [[38, rgba(C.pink, 0.14)], [22, rgba(run.ship.glow, 0.45)], [9, '#ffffff']]) {
+    ctx.strokeStyle = color; ctx.lineWidth = size * w; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  lightning(x0, y0, x1, y1, C.pink, 1.3, 11);
+  glow(x0, y0, 42, '#ffffff', 0.7 * p.beamOn); glow(x1, y1, 60, C.pink, 0.6 * p.beamOn);
+}
+function drawTeslaRing() {
+  const p = run.p;
+  ctx.strokeStyle = 'rgba(95,232,255,.22)'; ctx.lineWidth = 26; ctx.beginPath(); ctx.arc(p.x, p.y, p.orbit, 0, TAU); ctx.stroke();
+  for (let i = 0; i < p.drones; i++) {
+    // Arc électrique entre deux drones voisins, découpé pour suivre le cercle.
+    const a0 = dronePos(i).a, step = TAU / p.drones / 2;
+    for (let k = 0; k < 2; k++) {
+      const a = a0 + k * step, b = a + step;
+      lightning(p.x + Math.cos(a) * p.orbit, p.y + Math.sin(a) * p.orbit, p.x + Math.cos(b) * p.orbit, p.y + Math.sin(b) * p.orbit, '#5fe8ff', 1.8, 8);
+    }
+  }
+}
+function drawBeacon(b) {
+  const k = clamp(b.progress / HACK_TIME, 0, 1), c = C.emerald;
+  glow(b.x, b.y, HACK_RADIUS * 1.2, c, b.inside ? 0.35 : 0.18);
+  ctx.fillStyle = rgba(c, 0.06); ctx.beginPath(); ctx.arc(b.x, b.y, HACK_RADIUS, 0, TAU); ctx.fill();
+  ctx.strokeStyle = rgba(c, 0.55); ctx.lineWidth = 3; ctx.setLineDash([22, 14]); ctx.lineDashOffset = -clock * 30;
+  ctx.beginPath(); ctx.arc(b.x, b.y, HACK_RADIUS, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  // Jauge de piratage au sol
+  ctx.lineCap = 'butt'; ctx.lineWidth = 13;
+  ctx.strokeStyle = rgba(c, 0.14); ctx.beginPath(); ctx.arc(b.x, b.y, HACK_RADIUS - 16, 0, TAU); ctx.stroke();
+  if (k > 0) {
+    ctx.fillStyle = rgba(c, 0.13); ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.arc(b.x, b.y, HACK_RADIUS - 22, -TAU / 4, -TAU / 4 + TAU * k); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = c; ctx.beginPath(); ctx.arc(b.x, b.y, HACK_RADIUS - 16, -TAU / 4, -TAU / 4 + TAU * k); ctx.stroke();
+  }
+  icon('beacon', b.x, b.y, 66, c, 9);
+  text(ctx, k > 0 ? `PIRATAGE ${Math.floor(k * 100)}%` : 'BALISE DE DONNÉES', b.x, b.y - HACK_RADIUS - 20, 21, '#b8ffdc', { align: 'center', weight: 700 });
+}
 function drawPlayer() {
   const p = run.p;
   glow(p.x, p.y, 95, run.ship.glow, 0.28);
@@ -1820,7 +2215,8 @@ function drawPlayer() {
     ctx.beginPath(); ctx.arc(p.x, p.y, 58, 0, TAU); ctx.stroke(); glow(p.x, p.y, 78, C.gold, 0.22);
   }
   if (p.drones) {
-    ctx.strokeStyle = 'rgba(0,243,255,.12)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 92, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = 'rgba(0,243,255,.12)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, p.orbit, 0, TAU); ctx.stroke();
+    if (run.evo.drones) drawTeslaRing();
     for (let i = 0; i < p.drones; i++) { const d = dronePos(i); blit(droneSprite(), d.x, d.y, clock * 3); }
   }
 }
@@ -1946,6 +2342,47 @@ function iconButton(name, x, y, size, action, color = C.ice) {
   panel(x, y, size, size, b.hot ? C.white : C.cyan, { cut: 7, line: 0.6, glow: b.hot ? 14 : 5 });
   icon(name, x + size / 2, y + size / 2, size * 0.5, color, 2);
 }
+// Élite, bonus actifs, notification de défi et flèches vers les objectifs hors écran.
+function drawEventHUD(mid, drop) {
+  const elite = run.enemies.find(e => e.elite && !e.dead);
+  if (elite) {
+    text(ctx, elite.elite, mid, 114 + drop, 19, C.gold, { align: 'center', weight: 700 });
+    bar(mid - 200, 127 + drop, 400, 16, elite.hp / elite.max, '#c97a00', '#ffe066');
+    objectiveArrow(elite, 'skull', C.gold);
+  }
+  for (const c of run.chests) objectiveArrow(c, 'chest', C.gold);
+  if (run.beacon) objectiveArrow(run.beacon, 'beacon', C.emerald);
+  Object.keys(run.buffs).forEach((id, i) => {
+    const b = BUFFS[id], x = 32 + i * 212, y = 130;
+    panel(x, y, 202, 42, b.color, { cut: 7, tint: 0.25, line: 0.8 });
+    icon(b.icon, x + 24, y + 20, 26, b.color, 3);
+    text(ctx, b.name, x + 46, y + 16, 17, C.white, { weight: 700, max: 146 });
+    ctx.fillStyle = 'rgba(4,10,18,.8)'; ctx.fillRect(x + 46, y + 28, 144, 6);
+    ctx.fillStyle = b.color; ctx.fillRect(x + 46, y + 28, 144 * clamp(run.buffs[id] / BUFF_TIME, 0, 1), 6);
+  });
+  if (run.toast) {
+    const t = run.toast, y = view.h - 160;
+    ctx.globalAlpha = clamp(Math.min(t.t * 5, (4 - t.t) * 2), 0, 1);
+    panel(mid - 220, y, 440, 46, C.gold, { cut: 9, tint: 0.3 });
+    icon('trophy', mid - 192, y + 23, 30, C.gold, 3);
+    text(ctx, t.text, mid + 18, y + 24, 19, C.white, { align: 'center', weight: 700, max: 370 });
+    ctx.globalAlpha = 1;
+  }
+}
+function objectiveArrow(target, name, color) {
+  const W = view.w, H = view.h, px = W / 2 - run.camX, py = H / 2 - run.camY;
+  const dx = target.x - run.p.x, dy = target.y - run.p.y, sx = px + dx, sy = py + dy;
+  if (sx > 20 && sx < W - 20 && sy > 20 && sy < H - 20) return;
+  // Marges : la flèche reste hors des panneaux du HUD.
+  const x0 = 62, x1 = W - 62, y0 = view.portrait ? 340 : 215, y1 = H - 175;
+  const k = Math.min(dx > 0 ? (x1 - px) / dx : dx < 0 ? (x0 - px) / dx : Infinity, dy > 0 ? (y1 - py) / dy : dy < 0 ? (y0 - py) / dy : Infinity);
+  const x = px + dx * k, y = py + dy * k, a = Math.atan2(dy, dx), pulse = 1 + Math.sin(clock * 6) * 0.06;
+  glow(x, y, 58, color, 0.45);
+  circle(ctx, x, y, 27 * pulse, 'rgba(6,16,28,.92)', color, 3);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a); poly(ctx, [34, -11, 52, 0, 34, 11], color); ctx.restore();
+  icon(name, x, y, 32, color, 2);
+  text(ctx, `${Math.round(Math.hypot(dx, dy) / 10)} m`, x, y + 43, 18, C.white, { align: 'center', weight: 700 });
+}
 function drawHUD() {
   const p = run.p, W = view.w, H = view.h, mid = W / 2, boss = run.boss, special = specialInfo();
   const f = hudFrame(boss ? 1 : 0);
@@ -1971,8 +2408,10 @@ function drawHUD() {
   } else {
     text(ctx, `NIVEAU ${run.level}`, mid, 18 + drop, 18, C.white, { align: 'center', weight: 700 });
     bar(mid - 236, 33 + drop, 472, 21, run.xp / run.xpNeed, '#3a55d8', '#5ce4f4');
-    if (state !== 'levelup') text(ctx, fmtTime(run.t), mid, 77 + drop, 30, C.white, { align: 'center', weight: 700 });
-    if (state !== 'levelup') text(ctx, `VAGUE ${run.wave} / ${WAVES}`, mid + 84, 78 + drop, 15, C.dim);
+    const overlay = state === 'levelup' || state === 'reward';
+    if (!overlay) text(ctx, fmtTime(run.t), mid, 77 + drop, 30, C.white, { align: 'center', weight: 700 });
+    if (!overlay) text(ctx, `VAGUE ${run.wave} / ${WAVES}`, mid + 84, 78 + drop, 15, C.dim);
+    if (!overlay && run.overdrive) text(ctx, 'OVERDRIVE', mid - 84, 78 + drop, 15, C.magenta, { align: 'right', weight: 700 });
     icon('coin', W - 244, 62, 30, C.gold);
     text(ctx, 'CRÉDITS', W - 220, 49, 13, C.gold); text(ctx, fmt(run.credits), W - 220, 70, 22, C.gold, { weight: 700, max: 100 });
     text(ctx, 'KILLS', W - 101, 49, 13, C.dim); text(ctx, fmt(run.kills), W - 101, 70, 22, C.white, { weight: 700, max: 66 });
@@ -1981,18 +2420,19 @@ function drawHUD() {
   // Améliorations acquises
   const owned = CARDS.filter(c => c.id !== 'repair' && run.levels[c.id]);
   owned.forEach((c, i) => {
-    const x = W - 66 - i * 42, y = boss ? 140 : 101, col = RARITY[c.rarity].color;
+    const evo = run.evo[c.id] && EVOLUTIONS.find(v => v.weapon === c.id);
+    const x = W - 66 - i * 42, y = boss ? 140 : 101, col = evo ? evo.color : RARITY[c.rarity].color;
     panel(x, y, 35, 35, col, { cut: 5, line: 0.6, glow: 4 });
-    icon(c.icon, x + 17.5, y + 16, 20, col, 1);
-    text(ctx, run.levels[c.id] >= c.max ? 'M' : String(run.levels[c.id]), x + 33, y + 31, 12, C.white, { align: 'right', weight: 700 });
+    icon(evo ? evo.icon : c.icon, x + 17.5, y + 16, 20, col, 1);
+    text(ctx, evo ? 'U' : run.levels[c.id] >= c.max ? 'M' : String(run.levels[c.id]), x + 33, y + 31, 12, C.white, { align: 'right', weight: 700 });
   });
 
-  icon('laser', 62, H - 59, 34, run.ship.glow);
-  text(ctx, run.ship.weapon, 104, H - 71, 14, C.white, { max: 138 });
+  icon(run.evo.double ? 'plasma' : 'laser', 62, H - 59, 34, run.evo.double ? C.pink : run.ship.glow);
+  text(ctx, run.evo.double ? EVOLUTIONS[0].short : run.ship.weapon, 104, H - 71, 14, C.white, { max: 138 });
   bar(104, H - 57, 136, 15, 1 - p.fireCd / p.fireMax, '#2f7fe0', '#8fd8ff');
   icon(special.icon, 288, H - 59, 32, special.ratio >= 1 ? run.ship.glow : C.dim);
 
-  const weapons = [['laser', C.red, 1 - p.fireCd / p.fireMax, true], ['orbit', C.blue, p.droneAng / TAU, p.drones > 0], ['aura', C.violet, 1 - p.auraCd / 0.5, run.levels.aura > 0]];
+  const weapons = [[run.evo.double ? 'plasma' : 'laser', run.evo.double ? C.pink : C.red, 1 - p.fireCd / p.fireMax, true], [run.evo.drones ? 'tesla' : 'orbit', C.blue, p.droneAng / TAU, p.drones > 0], [run.evo.aura ? 'storm' : 'aura', C.violet, 1 - p.auraCd / 0.5, run.levels.aura > 0]];
   weapons.forEach(([name, col, ratio, on], i) => {
     const x = W - 190 + i * 64, y = H - 57;
     circle(ctx, x, y, 26, 'rgba(6,16,28,.9)', 'rgba(70,190,215,.3)', 3);
@@ -2001,6 +2441,7 @@ function drawHUD() {
   });
 
   if (state !== 'play') return;
+  drawEventHUD(mid, drop);
   const bx = boss ? W - 330 : W - 366;
   iconButton('pause', bx, 38, 38, pauseGame);
   iconButton(save.muted ? 'mute' : 'sound', bx + 46, 38, 38, toggleMute);
@@ -2083,6 +2524,7 @@ function drawHangar() {
     ctx.drawImage(frame.c, 20, 20, frame.w, frame.h);
     const w = displayText('NEON SWARM:', 70, 75, 27, C.ice, { glow: C.cyan });
     displayText('OUTPOST', 70 + w + 24, 75, 27, '#d08bff', { glow: '#a030ff' });
+    text(ctx, 'v2.0', 676, 84, 18, '#8fa9b8');
     text(ctx, 'HANGAR & AMÉLIORATIONS PERMANENTES', 69, 113, 19, '#74c7dc', { max: 372 });
 
   };
@@ -2092,18 +2534,30 @@ function drawHangar() {
     ctx.fillStyle = grad; ctx.fillRect(980, 55, 330, 48);
     text(ctx, `CRÉDITS: ${fmt(save.credits)}`, 1246, 80, 31, '#ffd257', { align: 'right', weight: 700 });
     icon('coin', 1273, 79, 34, C.gold, 9);
+    iconButton(save.muted ? 'mute' : 'sound', 900, 56, 46, toggleMute);
 
   };
   const actions = () => {
     const owned = save.owned[save.ship];
-    neonButton(owned ? 'LANCER LA MISSION' : 'VAISSEAU VERROUILLÉ', 746, 654, 382, 64, C.cyan, launch, { frame: true, size: 29, cut: 12, icon: owned ? 'play' : null, iconRight: true, enabled: owned });
-    neonButton('VAISSEAUX', 584, 650, 130, 32, C.cyan, () => { audio.play('click'); setState('ships'); }, { size: 15 });
-    neonButton('BESTIAIRE', 584, 690, 130, 32, C.red, () => { audio.play('click'); setState('bestiary'); }, { size: 15 });
-    poly(ctx, [1222, 628, 1222, 640, 1170, 686, 1152, 686], null, 'rgba(0,243,255,.35)', 1.5, false);
-    iconButton(save.muted ? 'mute' : 'sound', 1244, 664, 46, toggleMute);
+    const go = next => () => { audio.play('click'); setState(next); }, ready = claimable();
+    neonButton('VAISSEAUX', 584, 648, 118, 36, C.cyan, go('ships'), { size: 16 });
+    neonButton('BESTIAIRE', 584, 690, 118, 36, C.red, go('bestiary'), { size: 16 });
+    neonButton('DÉFIS', 712, 648, 108, 78, C.gold, go('challenges'), { size: 21 });
+    icon('trophy', 766, 666, 22, C.gold, 2);
+    if (ready) {
+      circle(ctx, 818, 650, 13 + Math.sin(clock * 6), C.magenta, '#ffffff', 2);
+      text(ctx, String(ready), 818, 651, 17, '#ffffff', { align: 'center', weight: 700 });
+    }
+    // Le mode Overdrive apparaît après la première victoire.
+    const unlocked = save.stats.wins > 0, width = unlocked ? 262 : 386;
+    neonButton(owned ? 'LANCER LA MISSION' : 'VAISSEAU VERROUILLÉ', 840, 654, width, 64, C.cyan, () => launch(), { frame: true, size: unlocked ? 23 : 29, cut: 12, icon: owned ? 'play' : null, iconRight: true, enabled: owned });
+    if (unlocked) {
+      neonButton('MODE OVERDRIVE', 1118, 654, 170, 64, C.magenta, () => launch(true), { frame: true, size: 19, cut: 12, enabled: owned });
+      text(ctx, 'CRÉDITS x2', 1203, 706, 14, owned ? '#ffb3c8' : '#8ea5b2', { align: 'center' });
+    }
   };
   compose([title, credits, drawShipPanel, drawMetaPanel, actions], [
-    [[[20, 20, 680, 120], title]], [[[960, 45, 350, 70], credits]], [[[50, 160, 498, 564], drawShipPanel]],
+    [[[20, 20, 680, 120], title]], [[[890, 45, 420, 70], credits]], [[[50, 160, 498, 564], drawShipPanel]],
     [[[575, 162, 725, 474], drawMetaPanel]], [[[575, 638, 725, 92], actions]]
   ]);
 }
@@ -2312,6 +2766,14 @@ function drawCard(card, i) {
   ctx.strokeStyle = rgba(c, 0.35); ctx.lineWidth = 1.2; ctx.strokeRect(x + 14, y + 14, w - 28, h - 28);
   if (card.rarity === 'epic') { lightning(x - 4, y + 60, x - 4, y + h - 60, c, 1.2, 7); lightning(x + w + 4, y + 50, x + w + 4, y + h - 80, c, 1.2, 7); }
   text(ctx, `[${i + 1}]`, x + 24, y + 28, 15, rgba(c, 0.9));
+  // Partenaire de fusion, en haut à droite (coloré s'il est déjà possédé).
+  const evo = EVOLUTIONS.find(v => v.weapon === card.id || v.passive === card.id);
+  if (evo && !run.evo[evo.weapon]) {
+    const mate = CARDS.find(q => q.id === (evo.weapon === card.id ? evo.passive : evo.weapon)), has = run.levels[mate.id] > 0;
+    icon(evo.icon, x + w - 36, y + 34, 27, evo.color, 3); text(ctx, '=', x + w - 62, y + 32, 17, C.white, { align: 'center' });
+    text(ctx, '+', x + w - 108, y + 32, 17, C.white, { align: 'center' });
+    icon(mate.icon, x + w - 86, y + 34, 25, has ? C.emerald : '#7d93a3', 1);
+  }
   icon(card.icon, cx, y + 90, 112, c, 10);
   text(ctx, card.name, cx, y + 174, 24, mix(c, '#ffffff', 0.2), { align: 'center', weight: 700, max: w - 44 });
   ctx.font = `400 15px ${FONT}`;
@@ -2328,18 +2790,137 @@ function drawCard(card, i) {
 
 /* --- Pause --- */
 function drawPause() {
-  dim(0.7);
+  dim(0.8);
+  const title = () => neonText('PAUSE', 672, 78, 62, '#6fe8f8', { glow: C.cyan });
   const menu = () => {
-    neonText('PAUSE', 672, 170, 66, '#6fe8f8', { glow: C.cyan });
-    panel(472, 235, 400, 330, C.cyan, { cut: 18, frame: true, tint: 0.1 });
-    neonButton('REPRENDRE', 512, 268, 320, 54, C.cyan, resumeGame, { size: 23, icon: 'play' });
-    neonButton(`SUIVI SOURIS : ${save.follow ? 'OUI' : 'NON'}`, 512, 340, 320, 48, C.blue, () => { save.follow = !save.follow; audio.play('click'); persist(); }, { size: 19 });
-    neonButton(`SON : ${save.muted ? 'NON' : 'OUI'}`, 512, 406, 320, 48, C.blue, toggleMute, { size: 19, icon: save.muted ? 'mute' : 'sound' });
-    neonButton('ABANDONNER LA MISSION', 512, 488, 320, 48, C.magenta, finishRun, { size: 19 });
-    text(ctx, 'ZQSD / WASD / FLÈCHES : PILOTER    CLIC MAINTENU : SUIVRE LE CURSEUR', 672, 612, 17, '#8fb4c4', { align: 'center' });
-    text(ctx, `${run.ship.id === 'viper' ? 'ESPACE : DASH    ' : ''}ÉCHAP : PAUSE    M : SON`, 672, 638, 17, '#8fb4c4', { align: 'center' });
+    panel(70, 150, 400, 420, C.cyan, { cut: 18, frame: true, tint: 0.1 });
+    neonButton('REPRENDRE', 110, 186, 320, 72, C.cyan, resumeGame, { size: 25, icon: 'play' });
+    neonButton(`SUIVI SOURIS : ${save.follow ? 'OUI' : 'NON'}`, 110, 276, 320, 62, C.blue, () => { save.follow = !save.follow; audio.play('click'); persist(); }, { size: 21 });
+    neonButton(`SON : ${save.muted ? 'NON' : 'OUI'}`, 110, 356, 320, 62, C.blue, toggleMute, { size: 21, icon: save.muted ? 'mute' : 'sound' });
+    neonButton('ABANDONNER LA MISSION', 110, 468, 320, 62, C.magenta, finishRun, { size: 21 });
   };
-  compose([menu], [[[[360, 120, 624, 540], menu]]]);
+  const recipes = () => {
+    panel(510, 150, 764, 490, '#a970ff', { cut: 18, frame: true, tint: 0.1 });
+    text(ctx, "FUSIONS D'ARMES", 892, 184, 28, '#e2c8ff', { align: 'center', weight: 700 });
+    text(ctx, `ARME AU NIVEAU ${EVO_LEVEL} + PASSIF POSSÉDÉ = ARME ULTIME`, 892, 214, 18, '#b9a8d0', { align: 'center' });
+    EVOLUTIONS.forEach((v, i) => drawRecipe(v, 530, 238 + i * 131));
+  };
+  const help = () => {
+    text(ctx, 'ZQSD / WASD / FLÈCHES : PILOTER    CLIC MAINTENU OU DOIGT : SUIVRE', 672, 682, 19, '#8fb4c4', { align: 'center' });
+    text(ctx, `${run.ship.id === 'viper' ? 'ESPACE : DASH    ' : ''}ÉCHAP : PAUSE    M : SON`, 672, 712, 19, '#8fb4c4', { align: 'center' });
+  };
+  compose([title, menu, recipes, help], [
+    [[[372, 20, 600, 120], title]], [[[55, 135, 430, 450], menu]], [[[495, 135, 794, 520], recipes]], [[[340, 662, 664, 70], help]]
+  ]);
+}
+// Une recette : arme (niveau requis) + passif = fusion, avec l'état de chaque ingrédient.
+function drawRecipe(v, x, y) {
+  const weapon = CARDS.find(c => c.id === v.weapon), passive = CARDS.find(c => c.id === v.passive), done = Boolean(run.evo[v.weapon]);
+  const level = run.levels[v.weapon], okWeapon = level >= EVO_LEVEL, okPassive = run.levels[v.passive] > 0;
+  panel(x, y, 724, 120, v.color, { cut: 10, tint: done ? 0.34 : 0.14, glow: done ? 14 : 4, line: done ? 1 : 0.6 });
+  const part = (card, cx, ok, label) => {
+    const color = ok ? C.emerald : '#8aa2b2';
+    icon(card.icon, cx, y + 42, 54, ok ? RARITY[card.rarity].color : '#7890a0', ok ? 6 : 1);
+    text(ctx, card.name, cx, y + 84, 16, C.white, { align: 'center', max: 146 });
+    text(ctx, label, cx + (ok ? 9 : 0), y + 104, 16, color, { align: 'center', weight: 700 });
+    if (ok) icon('check', cx - ctx.measureText(label).width / 2 - 5, y + 103, 15, C.emerald, 1);
+  };
+  part(weapon, x + 84, okWeapon, `NIVEAU ${Math.min(level, EVO_LEVEL)}/${EVO_LEVEL}`);
+  text(ctx, '+', x + 166, y + 46, 34, C.white, { align: 'center', weight: 700 });
+  part(passive, x + 248, okPassive, okPassive ? 'POSSÉDÉ' : 'MANQUANT');
+  text(ctx, '=', x + 334, y + 46, 34, C.white, { align: 'center', weight: 700 });
+  icon(v.icon, x + 390, y + 58, 74, v.color, done ? 12 : 4);
+  text(ctx, v.name, x + 440, y + 26, 20, mix(v.color, '#ffffff', 0.35), { weight: 700, max: 272 });
+  ctx.font = `400 17px ${FONT}`;
+  wrap(v.desc, 270).slice(0, 3).forEach((line, k) => text(ctx, line, x + 440, y + 50 + k * 19, 17, C.white, { weight: 400 }));
+  text(ctx, done ? 'FUSION ACTIVE' : okWeapon && okPassive ? 'PRÊTE : PROCHAIN NIVEAU OU COFFRE' : 'EN ATTENTE', x + 440, y + 105, 16, done || (okWeapon && okPassive) ? C.gold : '#8aa2b2', { weight: 700, max: 272 });
+}
+
+/* --- Coffre néon et fusion --- */
+function drawReward() {
+  dim(0.8);
+  const w = run.reward, fusion = w.kind === 'fusion', color = fusion ? w.items[0].color : C.gold;
+  const body = () => {
+    const open = clamp((stateTime - REWARD_OPEN) / 0.35, 0, 1), cx = 672, cy = 300;
+    // Rayons tournants
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(clock * (reducedMotion ? 0.05 : 0.35));
+    for (let i = 0; i < 14; i++) {
+      ctx.rotate(TAU / 14);
+      const len = 180 + open * 260, grad = ctx.createLinearGradient(0, 0, 0, -len);
+      grad.addColorStop(0, rgba(color, 0.12 + open * 0.2)); grad.addColorStop(1, rgba(color, 0));
+      poly(ctx, [0, 0, -30 - open * 24, -len, 30 + open * 24, -len], grad);
+    }
+    ctx.restore();
+    glow(cx, cy, 170 + open * 130, color, 0.5);
+    const shakeX = w.opened || reducedMotion ? 0 : Math.sin(stateTime * 70) * stateTime * 8, big = w.opened ? 1 + (1 - open) * 0.35 : 1 + stateTime * 0.12;
+    blit(centered(`big${w.kind}${color}`, 250, g => {
+      g.scale(1.5, 1.5); g.shadowColor = color; g.shadowBlur = 16 * view.scale; ICONS[fusion ? w.items[0].icon : 'chest'](g, color);
+    }), cx + shakeX, cy, 0, big);
+    if (w.opened && open < 1) glow(cx, cy, 420, '#ffffff', (1 - open) * (reducedMotion ? 0.2 : 0.7));
+    neonText(fusion ? "FUSION D'ARME !" : 'COFFRE NÉON', cx, 122, 62, mix(color, '#ffffff', 0.25), { glow: color });
+
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    for (const q of w.sparks) {
+      ctx.globalAlpha = Math.min(1, q.life); ctx.strokeStyle = q.color; ctx.lineWidth = q.size;
+      ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - q.vx * 0.03, q.y - q.vy * 0.03); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    if (!w.opened) return;
+
+    // Gains révélés un par un
+    w.items.forEach((item, i) => {
+      const k = clamp((stateTime - REWARD_OPEN - 0.15 - i * 0.22) * 5, 0, 1), width = item.evo ? 480 : 226;
+      if (!k) return;
+      const total = w.items.reduce((sum, q) => sum + (q.evo ? 480 : 226) + 14, -14), x = cx - total / 2 + w.items.slice(0, i).reduce((sum, q) => sum + (q.evo ? 480 : 226) + 14, 0), y = 420 + (1 - k) * 40;
+      ctx.globalAlpha = k;
+      panel(x, y, width, 164, item.color, { cut: 13, frame: true, tint: 0.28, glow: 12 });
+      icon(item.icon, x + width / 2, y + 42, 58, item.color, 8);
+      text(ctx, item.name, x + width / 2, y + 92, 21, C.white, { align: 'center', weight: 700, max: width - 20 });
+      text(ctx, item.level || '', x + width / 2, y + 117, 17, mix(item.color, '#ffffff', 0.4), { align: 'center', weight: 700 });
+      text(ctx, item.sub, x + width / 2, y + 142, 17, '#62e88a', { align: 'center', max: width - 20 });
+      ctx.globalAlpha = 1;
+    });
+    if (w.credits) { text(ctx, `+${fmt(w.credits)} CRÉDITS`, cx + 14, 622, 28, C.gold, { align: 'center', weight: 700 }); icon('coin', cx - ctx.measureText(`+${fmt(w.credits)} CRÉDITS`).width / 2 - 14, 621, 30, C.gold); }
+    if (stateTime > REWARD_OPEN + 0.6) {
+      panel(cx - 150, 654, 300, 60, C.cyan, { cut: 12, tint: 0.35, frame: true });
+      text(ctx, 'CONTINUER', cx, 685, 26, C.white, { align: 'center', weight: 700 });
+    }
+  };
+  button(0, 0, view.w, view.h, closeReward);   // toucher n'importe où suffit
+  const wide = run.reward.items.reduce((sum, q) => sum + (q.evo ? 494 : 240), 30), width = Math.max(720, wide);
+  compose([body], [[[[672 - width / 2, 70, width, 660], body]]]);
+}
+
+/* --- Défis --- */
+function drawChallenges() {
+  menuBackground();
+  const title = () => {
+    titleBracket(400, 944, 24, 76, C.gold);
+    displayText('DÉFIS', 672, 56, 28, '#ffe28a', { align: 'center', glow: C.gold });
+    text(ctx, `${CHALLENGES.filter(isComplete).length} / ${CHALLENGES.length} RÉUSSIS`, 672, 94, 21, '#d8c48a', { align: 'center' });
+  };
+  const bank = () => { text(ctx, fmt(save.credits), 1262, 60, 24, '#ffd257', { align: 'right', weight: 700 }); icon('coin', 1282, 59, 24, C.gold); };
+  const rows = CHALLENGES.map((c, i) => () => drawChallenge(c, 34 + i % 2 * 644, 126 + Math.floor(i / 2) * 122));
+  compose([title, ...rows, backButton, bank], [
+    [[[30, 30, 190, 62], backButton], [[1110, 30, 210, 62], bank]], [[[380, 15, 584, 100], title]],
+    ...rows.map((draw, i) => [[[24 + i % 2 * 644, 118 + Math.floor(i / 2) * 122, 652, 122], draw]])
+  ]);
+}
+function drawChallenge(c, x, y) {
+  const value = Math.min(c.value(), c.goal), done = isComplete(c), claimed = Boolean(save.claimed[c.id]);
+  const show = c.time ? fmtTime : fmt;
+  panel(x, y, 632, 108, claimed ? '#5b8a78' : c.color, { cut: 11, tint: done && !claimed ? 0.32 : 0.15, glow: done && !claimed ? 14 : 4 });
+  icon(c.icon, x + 52, y + 54, 60, claimed ? '#7fb8a2' : c.color, 5);
+  text(ctx, c.name, x + 100, y + 26, 23, C.white, { weight: 700, max: 350 });
+  text(ctx, c.desc, x + 100, y + 53, 19, '#b9ccd8', { weight: 400, max: 350 });
+  bar(x + 100, y + 73, 230, 19, value / c.goal, mix(c.color, '#000000', 0.35), c.color);
+  text(ctx, `${show(value)} / ${show(c.goal)}`, x + 340, y + 83, 17, C.white, { max: 112 });
+  if (claimed) { icon('check', x + 541, y + 40, 36, C.emerald, 5); text(ctx, 'OBTENU', x + 541, y + 78, 19, C.emerald, { align: 'center', weight: 700 }); return; }
+  text(ctx, `+${fmt(c.reward)}`, x + 533, y + 26, 22, C.gold, { align: 'center', weight: 700 });
+  icon('coin', x + 533 + ctx.measureText(`+${fmt(c.reward)}`).width / 2 + 16, y + 25, 21, C.gold, 2);
+  neonButton(done ? 'RÉCLAMER' : 'EN COURS', x + 464, y + 45, 154, 50, C.gold, () => claimChallenge(c), { enabled: done, size: 19 });
 }
 
 /* --- Fin de mission (maquette 5) --- */
@@ -2354,7 +2935,7 @@ function drawEnd() {
       poly(g, [-276, 80, 276, 80, 206, 113, -206, 113].map((v, i) => i === 0 ? -226 : i === 2 ? 226 : v), mix('#0a1826', accent, 0.25), accent, 2);
     });
     ctx.drawImage(deco.c, 302, 30, deco.w, deco.h);
-    text(ctx, win ? 'MISSION ACCOMPLIE - BOSS DÉTRUIT' : run.over === 'quit' ? 'MISSION ABANDONNÉE' : 'VAISSEAU DÉTRUIT', 672, 147, 20, win ? '#a8ecf8' : '#ffb4ae', { align: 'center', max: 380 });
+    text(ctx, win ? (run.overdrive ? 'OVERDRIVE ACCOMPLI - BOSS DÉTRUIT' : 'MISSION ACCOMPLIE - BOSS DÉTRUIT') : run.over === 'quit' ? 'MISSION ABANDONNÉE' : run.overdrive ? 'OVERDRIVE - VAISSEAU DÉTRUIT' : 'VAISSEAU DÉTRUIT', 672, 147, 20, win ? '#a8ecf8' : '#ffb4ae', { align: 'center', max: 380 });
   };
   const stats = () => {
     panel(322, 208, 700, 396, C.cyan, { cut: 20, frame: true, tint: 0.08 });
@@ -2363,7 +2944,7 @@ function drawEnd() {
     const k = clamp(stateTime / 1.1, 0, 1), ease = 1 - Math.pow(1 - k, 3), total = earned();
     const rows = [
       ['clock', '#4db8ff', 'TEMPS SURVÉCU :', win ? '12:00 (MAX)' : fmtTime(run.t * ease), win ? `VICTOIRE EN ${fmtTime(run.t)}` : `VAGUE ${run.wave} / ${WAVES}`],
-      ['target', '#ff5a52', 'ENNEMIS VAINCUS :', fmt(run.kills * ease), win ? `+${BOSS_BONUS} BONUS BOSS` : `+${fmt(Math.floor(run.kills / 10))} CRÉDITS DE PRIME`],
+      ['target', '#ff5a52', 'ENNEMIS VAINCUS :', fmt(run.kills * ease), win ? `+${BOSS_BONUS * run.mult} BONUS BOSS` : `+${fmt(Math.floor(run.kills / 10) * run.mult)} CRÉDITS DE PRIME`],
       ['badge', '#a970ff', 'NIVEAU ATTEINT :', `LVL ${run.level}`, ''],
       ['coin', '#ffc83d', 'CRÉDITS GAGNÉS :', `+${fmt(total * ease)}`, `TOTAL EN BANQUE : ${fmt(save.credits)}`]
     ];
@@ -2377,10 +2958,10 @@ function drawEnd() {
     });
     text(ctx, win ? 'RÉSULTAT: OUTPOST SÉCURISÉ' : 'RÉSULTAT: OUTPOST PERDU', 660, 581, 17, win ? '#6fc8dc' : '#ff8a80', { align: 'right' });
     text(ctx, '|', 672, 580, 17, C.dim, { align: 'center' });
-    text(ctx, win ? `BONUS DE VICTOIRE : +${fmt(VICTORY_BONUS)}` : 'CRÉDITS CONSERVÉS', 684, 581, 17, win ? '#62e88a' : '#ffd257');
+    text(ctx, win ? `BONUS DE VICTOIRE : +${fmt(VICTORY_BONUS * run.mult)}` : 'CRÉDITS CONSERVÉS', 684, 581, 17, win ? '#62e88a' : '#ffd257');
   };
   const actions = () => {
-    neonButton('REJOUER', 416, 648, 230, 58, C.cyan, launch, { frame: true, size: 27, icon: 'reload', cut: 14 });
+    neonButton('REJOUER', 416, 648, 230, 58, C.cyan, () => launch(run.overdrive), { frame: true, size: 27, icon: 'reload', cut: 14 });
     neonButton('HANGAR', 698, 648, 230, 58, C.amber, goHangar, { frame: true, size: 27, icon: 'rocket', cut: 14 });
   };
   compose([title, stats, actions], [
@@ -2389,13 +2970,13 @@ function drawEnd() {
 }
 
 /* --- Boucle principale --- */
-const SCREENS = { hangar: drawHangar, ships: drawShips, bestiary: drawBestiary, levelup: drawLevelUp, pause: drawPause, end: drawEnd };
+const SCREENS = { hangar: drawHangar, ships: drawShips, bestiary: drawBestiary, levelup: drawLevelUp, reward: drawReward, challenges: drawChallenges, pause: drawPause, end: drawEnd };
 function render() {
   ctx.setTransform(view.scale, 0, 0, view.scale, 0, 0);
   ctx.globalAlpha = 1;
   ctx.lineJoin = 'round';
   ui.buttons = [];
-  if (state === 'play' || state === 'levelup' || state === 'pause') { drawWorld(); drawHUD(); }
+  if (state === 'play' || state === 'levelup' || state === 'reward' || state === 'pause') { drawWorld(); drawHUD(); }
   if (SCREENS[state]) SCREENS[state]();
   const hot = !pointer.touch && buttonAt(pointer);
   canvas.classList.toggle('pointer', Boolean(hot && hot.enabled));
@@ -2414,6 +2995,7 @@ function frame(now) {
     slowFrames = raw > 0.024 && raw < 0.2 ? slowFrames + 1 : Math.max(0, slowFrames - 1);
     if (slowFrames > 90 && view.quality > 0.55) { view.quality *= 0.82; slowFrames = 0; resize(); }
   }
+  if (state === 'reward') updateReward(dt);
   render();
   requestAnimationFrame(frame);
 }
