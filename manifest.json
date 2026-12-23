@@ -1,0 +1,18 @@
+{
+  "name": "NEON SWARM: OUTPOST",
+  "short_name": "Neon Swarm",
+  "description": "Roguelite de survie en arène : 12 minutes contre l'essaim et l'OMEGA CORE.",
+  "lang": "fr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#0a0e17",
+  "theme_color": "#0a0e17",
+  "categories": ["games"],
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

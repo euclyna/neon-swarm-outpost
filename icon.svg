@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Le dessin reste dans les 80 % centraux : l'icône supporte le masquage (maskable). -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="70%">
+      <stop offset="0" stop-color="#0f2a40"/>
+      <stop offset="1" stop-color="#0a0e17"/>
+    </radialGradient>
+    <linearGradient id="hull" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9ff6ff"/>
+      <stop offset="1" stop-color="#146b96"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.3" stop-color="#00f3ff"/>
+      <stop offset="1" stop-color="#00f3ff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="9" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <path d="M0 128H512M0 256H512M0 384H512M128 0V512M256 0V512M384 0V512" stroke="#00f3ff" stroke-opacity="0.12" stroke-width="3" fill="none"/>
+  <circle cx="256" cy="256" r="176" fill="none" stroke="#00f3ff" stroke-opacity="0.55" stroke-width="7" stroke-dasharray="208 68.5" filter="url(#glow)"/>
+  <g filter="url(#glow)">
+    <path d="M222 332h22l-11 76zM268 332h22l-11 76z" fill="url(#flame)"/>
+    <g fill="url(#hull)" stroke="#d6fcff" stroke-width="6" stroke-linejoin="round">
+      <path d="M232 214L130 300L124 352L160 332L230 318ZM280 214L382 300L388 352L352 332L282 318Z"/>
+      <path d="M236 112L206 162L196 210L222 244L232 190ZM276 112L306 162L316 210L290 244L280 190Z"/>
+      <path d="M256 126L280 190L292 270L274 340H238L220 270L232 190Z"/>
+    </g>
+    <ellipse cx="256" cy="232" rx="12" ry="34" fill="#0a2233" stroke="#d6fcff" stroke-width="5"/>
+  </g>
+  <g fill="none" stroke-width="9" stroke-linejoin="round" filter="url(#glow)">
+    <path d="M118 140l26 44h-52z" stroke="#ff0055"/>
+    <path d="M394 136l24 28-24 28-24-28z" stroke="#ffd700"/>
+  </g>
+</svg>
