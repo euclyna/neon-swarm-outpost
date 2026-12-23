@@ -176,7 +176,7 @@ const SAVE_KEY = 'neon-swarm-outpost';
 const save = loadSave();
 
 function loadSave() {
-  const data = { credits: 0, ship: 0, owned: [true, false, false], meta: {}, muted: false, follow: false, claimed: {},
+  const data = { credits: 0, ship: 0, owned: [true, false, false], meta: {}, muted: false, musicOff: false, sfxOff: false, follow: false, claimed: {},
     stats: { kills: 0, elites: 0, beacons: 0, bestTime: 0, bestLevel: 0, bestFusions: 0, wins: 0, overdriveWins: 0 } };
   META.forEach(m => { data.meta[m.id] = 0; });
   try {
@@ -194,6 +194,8 @@ function loadSave() {
     }
     CHALLENGES.forEach(c => { if (raw.claimed && raw.claimed[c.id] === true) data.claimed[c.id] = true; });
     data.muted = raw.muted === true;
+    data.musicOff = raw.musicOff === true;
+    data.sfxOff = raw.sfxOff === true;
     data.follow = raw.follow === true;
   } catch (err) {
     console.warn('Sauvegarde illisible, nouvelle partie.', err);
@@ -825,144 +827,387 @@ const droneSprite = () => centered('drone', 56, g => {
 });
 
 /* ============================= 7. AUDIO ============================= */
-const MUSIC_BPM = 112, BOSS_BPM = 142;
-// Notes MIDI des accords de la boucle.
-const MUSIC_CHORDS = [[57, 60, 64], [53, 57, 60], [60, 64, 67], [55, 59, 62]];
+// Moteur synthwave procédural : aucun fichier, tout est synthétisé.
+//
+//   musique : pistes -> bus -> filtre passe-bas -> volume de scène -+
+//   effets  : voix -> bus SFX --------------------------------------+-> master -> compresseur -> sortie
+const TEMPO = { hangar: 90, arena: 112, combat: 112 * 1.15 };   // combat : élite ou boss, +15 %
+const SCENE_VOLUME = { hangar: 0.85, arena: 0.9, combat: 1 };
+const MUFFLED_HZ = 520, OPEN_HZ = 17000;
+// Accords (notes MIDI), un par mesure de 16 pas.
+const PROGRESSIONS = {
+  hangar: [[57, 60, 64, 71], [53, 57, 60, 64], [48, 52, 55, 59], [52, 55, 59, 62]],   // Am9 Fmaj7 Cmaj7 Em7
+  arena:  [[57, 60, 64, 69], [53, 57, 60, 65], [48, 52, 55, 60], [55, 59, 62, 67]],   // Am  F  C  G
+  combat: [[57, 60, 64, 69], [57, 60, 64, 69], [53, 57, 60, 65], [52, 56, 59, 64]]    // Am  Am F  E
+};
+const ARP_SHAPE = [0, 1, 2, 3, 2, 1, 2, 3];
+const PENTATONIC = [0, 3, 5, 7, 10];
+const MAX_VOICES = 48, HARD_VOICES = 110;
+// Jingles jamais sacrifiés, et délais minimaux des sons les plus lourds.
+const VITAL_SFX = new Set(['level', 'chest', 'win', 'lose', 'bossBoom']);
+const HEAVY_GAP = { bigKill: 0.14, shield: 0.2, elite: 1, alarm: 1.5 };
+// Sons sacrifiés en premier quand trop de voix jouent en même temps.
+const MINOR_SFX = new Set(['viper', 'falcon', 'titan', 'hit', 'kill', 'gem', 'coin', 'zap', 'beam', 'enemyShot']);
+const midiHz = n => 440 * Math.pow(2, (n - 69) / 12);
+const jitter = () => 1 + rand(-0.08, 0.08);     // ±8 % : jamais deux tirs identiques
+
 const audio = {
-  ac: null, master: null, noise: null, last: {}, step: 0, nextNote: 0,
-  bus: null, out: null, bpm: MUSIC_BPM,
-  // Le contexte ne peut démarrer qu'après un geste de l'utilisateur.
+  ac: null, output: null, master: null, sfx: null, tracks: null, noise: null, grit: null,
+  last: {}, voices: 0, step: 0, nextNote: 0, bpm: TEMPO.hangar, scene: 'hangar',
+  gemCombo: 0, gemTime: -9,
+
+  // Doit être appelé depuis un geste utilisateur (exigence des navigateurs mobiles).
   unlock() {
     if (!this.ac) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
-      this.ac = new AC();
-      this.master = this.ac.createGain();
-      this.master.gain.value = save.muted ? 0 : 0.5;
-      const comp = this.ac.createDynamicsCompressor();
-      this.master.connect(comp);
-      comp.connect(this.ac.destination);
-      this.noise = this.ac.createBuffer(1, this.ac.sampleRate, this.ac.sampleRate);
-      const d = this.noise.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      window.setInterval(() => this.music(), 40);
+      try { this.build(new AC()); }
+      catch (err) { console.warn('Audio indisponible.', err); this.ac = null; return; }
     }
-    if (this.ac.state === 'suspended') this.ac.resume().catch(() => {});
+    // « suspended » partout ; Safari iOS connaît aussi « interrupted » (appel, verrouillage).
+    if (this.ac.state !== 'running' && !document.hidden) {
+      this.ac.resume().catch(() => {});
+      // iOS ne s'ouvre vraiment qu'après la lecture d'un tampon, même muet.
+      const s = this.ac.createBufferSource();
+      s.buffer = this.ac.createBuffer(1, 1, this.ac.sampleRate);
+      s.connect(this.ac.destination);
+      s.start(0);
+    }
   },
-  setMuted(m) {
+  build(ac) {
+    this.ac = ac;
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.ratio.value = 6; comp.attack.value = 0.004; comp.release.value = 0.2;
+    // Limiteur final : empêche toute saturation quand tout explose à la fois.
+    const limiter = ac.createDynamicsCompressor(), trim = ac.createGain();
+    limiter.threshold.value = -4; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.1;
+    trim.gain.value = 0.85;
+    comp.connect(limiter); limiter.connect(trim); trim.connect(ac.destination);
+    this.output = trim;
+    this.master = ac.createGain();
+    this.master.gain.value = save.muted ? 0 : 0.55;
+    this.master.connect(comp);
+    this.sfx = ac.createGain();
+    this.sfx.gain.value = save.sfxOff ? 0 : 1;
+    this.sfx.connect(this.master);
+    this.noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const data = this.noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    this.grit = new Float32Array(1024);        // courbe de saturation de la basse de combat
+    for (let i = 0; i < 1024; i++) this.grit[i] = Math.tanh((i / 512 - 1) * 3.5);
+    window.setInterval(() => this.music(), 40);
+  },
+
+  /* --- réglages --- */
+  setMuted(muted) {
     if (!this.ac) return;
-    this.master.gain.setTargetAtTime(m ? 0 : 0.5, this.ac.currentTime, 0.02);
-    if (m) this.stopMusic();
+    this.master.gain.setTargetAtTime(muted ? 0 : 0.55, this.ac.currentTime, 0.02);
+    this.applyChannels();
   },
-  // Débranche le bus : les notes déjà programmées se taisent, la boucle repartira du début.
-  stopMusic() {
-    if (this.bus) { this.bus.disconnect(); this.bus = null; }
-    this.step = 0;
-    this.nextNote = 0;
+  applyChannels() {
+    if (!this.ac) return;
+    this.sfx.gain.setTargetAtTime(save.sfxOff ? 0 : 1, this.ac.currentTime, 0.02);
+    if (save.muted || save.musicOff) this.stopMusic();
   },
-  tone(type, f0, f1, dur, vol, delay = 0, at = 0) {
-    const t = (at || this.ac.currentTime) + delay, o = this.ac.createOscillator(), g = this.ac.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(f0, t);
-    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+
+  /* --- synthèse --- */
+  // Enveloppe commune : attaque, maintien éventuel puis extinction exponentielle.
+  envelope(t, dur, vol, attack = 0.005, hold = 0) {
+    const g = this.ac.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(vol, t + 0.005);
+    g.gain.linearRampToValueAtTime(vol, t + attack);
+    if (hold) g.gain.setValueAtTime(vol, t + attack + hold);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g); g.connect(this.out || this.master);
-    o.start(t); o.stop(t + dur + 0.02);
+    return g;
   },
-  burst(f0, f1, dur, vol, filter = 'lowpass', delay = 0, at = 0) {
-    const t = (at || this.ac.currentTime) + delay, s = this.ac.createBufferSource(), f = this.ac.createBiquadFilter(), g = this.ac.createGain();
-    s.buffer = this.noise; s.loop = true;
-    f.type = filter; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
-    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f); f.connect(g); g.connect(this.out || this.master);
-    s.start(t, Math.random() * 0.8); s.stop(t + dur + 0.02);
+  filter(t, dur, type, from, to, q = 0.8) {
+    const f = this.ac.createBiquadFilter();
+    f.type = type;
+    f.Q.value = q;
+    f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(30, to), t + dur);
+    return f;
   },
+  route(source, t, dur, nodes, o) {
+    const out = o.dest || this.sfx;
+    let node = source;
+    for (const next of nodes) { node.connect(next); node = next; }
+    node.connect(out);
+    if (out === this.sfx) {
+      this.voices++;
+      source.onended = () => { this.voices--; };
+    }
+    source.stop(t + dur + 0.03);
+  },
+  // Oscillateur de f0 à f1. Options : at, dest, attack, hold, cutoff, cutoffTo, q, detune, shaper.
+  tone(type, f0, f1, dur, vol, delay = 0, o = {}) {
+    const t = (o.at || this.ac.currentTime) + delay, osc = this.ac.createOscillator(), nodes = [];
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    if (o.detune) osc.detune.value = o.detune;
+    if (o.shaper) { const w = this.ac.createWaveShaper(); w.curve = this.grit; nodes.push(w); }
+    if (o.cutoff) nodes.push(this.filter(t, dur, 'lowpass', o.cutoff, o.cutoffTo || o.cutoff, o.q));
+    nodes.push(this.envelope(t, dur, vol, o.attack, o.hold));
+    osc.start(t);
+    this.route(osc, t, dur, nodes, o);
+  },
+  // Bruit blanc filtré de f0 à f1.
+  burst(f0, f1, dur, vol, type = 'lowpass', delay = 0, o = {}) {
+    const t = (o.at || this.ac.currentTime) + delay, src = this.ac.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    src.start(t, Math.random() * 1.5);
+    this.route(src, t, dur, [this.filter(t, dur, type, f0, f1, o.q), this.envelope(t, dur, vol, o.attack)], o);
+  },
+  // Note cristalline : fondamentale et partiel inharmonique, comme un verre.
+  crystal(freq, vol, delay = 0, dur = 0.22) {
+    this.tone('sine', freq, freq, dur, vol, delay, { attack: 0.002 });
+    const partial = Math.min(freq * 2.76, 15000);    // reste sous la limite audible
+    this.tone('sine', partial, partial, dur * 0.45, vol * 0.35, delay, { attack: 0.002 });
+  },
+  // Cuivre synthétique : deux dents de scie désaccordées dont le filtre s'ouvre.
+  brass(note, dur, vol, delay = 0, o = {}) {
+    const f = midiHz(note);
+    for (const detune of [-9, 9]) {
+      this.tone('sawtooth', f, f, dur, vol, delay, { ...o, detune, attack: 0.02, hold: dur * 0.45, cutoff: 900, cutoffTo: 4200, q: 1.5 });
+    }
+  },
+  // Chute d'infra-basse + souffle : le « poids » des destructions.
+  boom(size, delay = 0) {
+    this.tone('sine', 130, 28, 0.45 * size, 0.42, delay, { attack: 0.003 });
+    this.tone('triangle', 85, 24, 0.6 * size, 0.2, delay);
+    this.burst(3200, 60, 0.5 * size, 0.3, 'lowpass', delay);
+    this.burst(7000, 1500, 0.09, 0.14, 'highpass', delay);
+  },
+
   // gap : délai minimal entre deux sons identiques, évite la saturation.
   play(name, gap = 0.04) {
-    if (!this.ac || save.muted || this.ac.state !== 'running') return;
+    if (!this.ac || save.muted || save.sfxOff || this.ac.state !== 'running') return;
     const now = this.ac.currentTime;
-    if (now - (this.last[name] || -9) < gap) return;
+    if (now - (this.last[name] || -9) < Math.max(gap, HEAVY_GAP[name] || 0)) return;
+    if (this.voices > HARD_VOICES && !VITAL_SFX.has(name)) return;
+    if (this.voices > MAX_VOICES && MINOR_SFX.has(name)) return;
     this.last[name] = now;
     SFX[name](this);
   },
-  // Boucle synthwave générée : La mineur - Fa - Do - Sol, un accord par mesure de 16 pas.
-  // Le tempo monte en douceur quand l'OMEGA CORE arrive, avec une couche en plus.
+
+  /* --- séquenceur --- */
+  buildMusic() {
+    const ac = this.ac, m = {};
+    m.bus = ac.createGain();
+    m.lowpass = ac.createBiquadFilter();
+    m.lowpass.type = 'lowpass';
+    m.lowpass.frequency.value = OPEN_HZ;
+    m.lowpass.Q.value = 0.7;
+    m.level = ac.createGain();
+    m.bus.connect(m.lowpass); m.lowpass.connect(m.level); m.level.connect(this.master);
+    m.bass = ac.createGain(); m.drums = ac.createGain(); m.pads = ac.createGain(); m.arp = ac.createGain();
+    for (const track of [m.bass, m.drums, m.pads, m.arp]) track.connect(m.bus);
+    // Écho années 80 sur les arpèges.
+    m.delay = ac.createDelay(1);
+    const feedback = ac.createGain(), wet = ac.createGain();
+    feedback.gain.value = 0.38; wet.gain.value = 0.45;
+    m.arp.connect(m.delay); m.delay.connect(feedback); feedback.connect(m.delay); m.delay.connect(wet); wet.connect(m.bus);
+    this.tracks = m;
+    this.step = 0;
+    this.nextNote = 0;
+  },
+  // Débranche la sortie : les notes déjà programmées se taisent.
+  stopMusic() {
+    if (!this.tracks) return;
+    this.tracks.level.disconnect();
+    this.tracks = null;
+  },
+  sceneNow() {
+    if (!run || state === 'end') return 'hangar';
+    const danger = !run.over && (run.boss || run.enemies.some(e => e.elite && !e.dead));
+    return danger ? 'combat' : 'arena';
+  },
   music() {
-    if (!this.ac || save.muted || this.ac.state !== 'running') return;
-    if (!this.bus) { this.bus = this.ac.createGain(); this.bus.connect(this.master); }
-    const now = this.ac.currentTime;
-    const playing = state === 'play', boss = Boolean(run && run.boss && !run.over);
+    if (!this.ac || save.muted || save.musicOff || this.ac.state !== 'running') return;
+    if (!this.tracks) this.buildMusic();
+    const m = this.tracks, now = this.ac.currentTime, scene = this.sceneNow();
+    if (scene !== this.scene) { this.scene = scene; this.step = 0; }   // la nouvelle section démarre sur un temps fort
+    // Level-up, pause et coffre : musique étouffée.
+    const muffled = state === 'levelup' || state === 'pause' || state === 'reward';
+    m.lowpass.frequency.setTargetAtTime(muffled ? MUFFLED_HZ : OPEN_HZ, now, muffled ? 0.07 : 0.16);
+    m.level.gain.setTargetAtTime(SCENE_VOLUME[scene] * (muffled ? 0.75 : 1), now, 0.2);
     if (this.nextNote < now) this.nextNote = now + 0.05;
-    // Volume réduit dans les menus et en pause.
-    this.bus.gain.setTargetAtTime(playing ? 1 : 0.5, now, 0.2);
-    this.out = this.bus;
-    while (this.nextNote < now + 0.15) {
-      const t = this.nextNote, i = this.step % 16, bar = Math.floor(this.step / 16);
-      const chord = MUSIC_CHORDS[bar % MUSIC_CHORDS.length], root = chord[0];
-      this.bpm += ((boss ? BOSS_BPM : MUSIC_BPM) - this.bpm) * 0.12;
+    while (this.nextNote < now + 0.18) {
+      this.bpm += (TEMPO[scene] - this.bpm) * 0.12;
       const beat = 60 / this.bpm / 4;
-      const hz = n => 440 * Math.pow(2, (n - 69) / 12);
-      // Basse en croches, avec saut d'octave.
-      if (i % 2 === 0) { const f = hz(root - 24 + (i % 4 === 2 ? 12 : 0)); this.tone('sawtooth', f, f, beat * 1.6, 0.06, 0, t); }
-      // Nappe au début de chaque mesure.
-      if (i === 0) for (const n of chord) this.tone('triangle', hz(n), hz(n), beat * 15, 0.018, 0, t);
-      // Arpège ; il passe à l'octave supérieure une série de 4 mesures sur deux.
-      const note = hz(chord[[0, 1, 2, 1][i % 4]] + (bar % 8 >= 4 || boss ? 12 : 0));
-      if (boss || i % 2 === 0) this.tone('square', note, note, beat * 0.8, 0.014, 0, t);
-      // Batterie.
-      if (i % 4 === 0) this.tone('sine', 140, 42, 0.14, 0.24, 0, t);
-      if (i === 4 || i === 12) this.burst(2600, 900, 0.13, 0.09, 'bandpass', 0, t);
-      if (i % 4 === 2 || (boss && i % 2 === 1)) this.burst(8000, 6500, 0.04, 0.03, 'highpass', 0, t);
-      // Alarme grave pendant le boss.
-      if (boss && (i === 0 || i === 8)) this.tone('sawtooth', hz(root - 12), hz(root - 13), beat * 6, 0.045, 0, t);
+      m.delay.delayTime.setTargetAtTime(beat * 3, now, 0.1);
+      const i = this.step % 16, bar = Math.floor(this.step / 16), chords = PROGRESSIONS[scene], chord = chords[bar % chords.length];
+      this.playStep(scene, i, bar, chord, this.nextNote, beat);
       this.step++;
       this.nextNote += beat;
     }
-    this.out = null;
+  },
+  playStep(scene, i, bar, chord, at, beat) {
+    const m = this.tracks, calm = scene === 'hangar', combat = scene === 'combat', root = chord[0];
+    const bass = { at, dest: m.bass }, drum = { at, dest: m.drums }, pad = { at, dest: m.pads }, arp = { at, dest: m.arp };
+
+    /* 1. basse : dent de scie filtrée */
+    const pluck = (note, dur, vol, open, close, q, shaper) => {
+      const f = midiHz(note);
+      this.tone('sawtooth', f, f, dur, vol, 0, { ...bass, cutoff: open, cutoffTo: close, q, shaper });
+      this.tone('square', f / 2, f / 2, dur, vol * 0.35, 0, { ...bass, cutoff: 260 });
+    };
+    if (calm) { if (i === 0) pluck(root - 24, beat * 15, 0.07, 520, 140, 2); }
+    else if (combat) {
+      if (i % 4 !== 0) pluck(root - 24 + (i % 4 === 2 ? 12 : 0), beat * 0.95, 0.075, 2600, 260, 9, true);
+      else pluck(root - 24, beat * 0.9, 0.06, 1500, 180, 8, true);
+    } else if (i % 2 === 0) pluck(root - 24 + (i % 4 === 2 ? 12 : 0), beat * 1.7, 0.1, 1300, 170, 6);
+
+    /* 2. batterie : kick, snare (bruit filtré), charleston */
+    const kick = vol => {
+      this.tone('sine', 165, 44, 0.17, vol, 0, { ...drum, attack: 0.002 });
+      this.tone('triangle', 1100, 120, 0.018, vol * 0.35, 0, drum);
+    };
+    const snare = vol => {
+      this.burst(2100, 1500, 0.17, vol, 'bandpass', 0, { ...drum, q: 0.9 });
+      this.burst(6500, 4000, 0.11, vol * 0.55, 'highpass', 0, drum);
+      this.tone('triangle', 230, 150, 0.09, vol * 0.8, 0, drum);
+    };
+    const hat = (vol, dur) => this.burst(9000, 8000, dur, vol, 'highpass', 0, drum);
+    if (calm) {
+      if (i === 0) kick(0.12);
+      if (i === 8) hat(0.018, 0.09);
+    } else {
+      if (i % 4 === 0 || (combat && (i === 14 || (i === 7 && bar % 2)))) kick(0.3);
+      if (i === 4 || i === 12) snare(0.13);
+      if (combat) hat(i % 4 === 2 ? 0.05 : 0.025, i % 4 === 2 ? 0.1 : 0.035);
+      else if (i % 4 === 2) hat(0.045, 0.05);
+      if (bar % 8 === 7 && i >= 12) snare(0.06 + (i - 12) * 0.02);        // relance toutes les 8 mesures
+    }
+
+    /* 3. nappes et arpèges */
+    if (i === 0) {
+      for (const n of chord.slice(0, 3)) for (const detune of [-8, 8]) {
+        this.tone('sawtooth', midiHz(n), midiHz(n), beat * 16, calm ? 0.022 : 0.012, 0,
+          { ...pad, detune, attack: beat * (calm ? 4 : 1.5), hold: beat * 8, cutoff: calm ? 900 : 1500, cutoffTo: calm ? 1800 : 900 });
+      }
+    }
+    const every = calm ? 4 : combat ? 1 : 2;
+    if (i % every === 0 && !(calm && bar % 4 === 0)) {
+      const n = chord[ARP_SHAPE[Math.floor((bar * 16 + i) / every) % ARP_SHAPE.length]];
+      const f = midiHz(n + (calm || combat || bar % 8 >= 4 ? 12 : 0));
+      this.tone(calm ? 'triangle' : 'square', f, f, beat * (calm ? 3 : 0.9), calm ? 0.05 : 0.018, 0, { ...arp, cutoff: 3800, cutoffTo: 1200 });
+    }
+    // Sirène grave pendant le combat.
+    if (combat && i === 0 && bar % 2 === 0) this.tone('sawtooth', midiHz(root - 12), midiHz(root - 13), beat * 14, 0.035, 0, { ...pad, cutoff: 700, hold: beat * 6 });
   }
 };
+
+/* --- catalogue des bruitages --- */
 const SFX = {
-  viper: a => a.tone('square', rand(860, 940), 240, 0.08, 0.035),
-  falcon: a => { a.tone('square', rand(700, 760), 180, 0.1, 0.04); a.tone('sawtooth', 1200, 300, 0.07, 0.02); },
-  titan: a => { a.tone('sawtooth', 320, 60, 0.2, 0.09); a.burst(1400, 200, 0.14, 0.06); },
-  hit: a => a.tone('triangle', rand(380, 520), 160, 0.05, 0.05),
-  kill: a => { a.burst(rand(1600, 2600), 140, 0.2, 0.13); a.tone('square', rand(200, 280), 50, 0.14, 0.04); },
-  bigKill: a => { a.burst(900, 60, 0.5, 0.3); a.tone('sine', 140, 30, 0.45, 0.3); },
-  hurt: a => { a.tone('sawtooth', 210, 60, 0.24, 0.2); a.burst(1000, 200, 0.16, 0.14); },
-  gem: a => a.tone('sine', rand(900, 1250), 1700, 0.07, 0.04),
-  coin: a => { a.tone('square', 988, 988, 0.06, 0.035); a.tone('square', 1319, 1319, 0.14, 0.035, 0.06); },
-  level: a => [523, 659, 784, 1047, 1319].forEach((f, i) => a.tone('triangle', f, f, 0.24, 0.15, i * 0.07)),
-  select: a => { a.tone('triangle', 520, 1040, 0.16, 0.16); a.tone('square', 1040, 1560, 0.1, 0.04, 0.07); },
-  click: a => a.tone('square', 640, 880, 0.05, 0.05),
-  buy: a => [660, 880, 1320].forEach((f, i) => a.tone('triangle', f, f, 0.15, 0.13, i * 0.06)),
-  deny: a => a.tone('square', 170, 110, 0.17, 0.09),
-  dash: a => { a.burst(500, 5000, 0.24, 0.17, 'bandpass'); a.tone('sine', 260, 1000, 0.2, 0.1); },
-  shield: a => { a.tone('sine', 1300, 320, 0.36, 0.2); a.burst(5000, 900, 0.22, 0.09, 'highpass'); },
-  beam: a => { a.tone('sawtooth', rand(150, 165), 140, 0.2, 0.035); a.tone('sine', 620, 580, 0.18, 0.02); },
-  zap: a => { a.burst(6000, 1500, 0.1, 0.06, 'highpass'); a.tone('square', rand(900, 1300), 200, 0.08, 0.03); },
-  hack: a => { a.tone('square', 1200, 1200, 0.04, 0.03); a.tone('square', 1600, 1600, 0.04, 0.03, 0.06); },
-  hacked: a => [440, 554, 659, 880, 1109].forEach((f, i) => a.tone('square', f, f, 0.16, 0.05, i * 0.055)),
-  elite: a => { for (let i = 0; i < 3; i++) { a.tone('sawtooth', 196, 147, 0.3, 0.13, i * 0.33); a.tone('square', 392, 294, 0.3, 0.04, i * 0.33); } },
-  drum: a => { for (let i = 0; i < 10; i++) a.burst(1800, 700, 0.06, 0.03 + i * 0.008, 'bandpass', i * 0.085); },
-  // Ouverture de coffre : arpège ascendant sur trois octaves, accord tenu et scintillement.
-  chest: a => {
-    [0, 4, 7, 11, 12, 16, 19, 23, 24, 28, 31, 36].forEach((n, i) => {
-      const f = 261.6 * Math.pow(2, n / 12);
-      a.tone('triangle', f, f, 0.3, 0.12, i * 0.065); a.tone('square', f * 2, f * 2, 0.12, 0.02, i * 0.065 + 0.03);
-    });
-    [261.6, 392, 493.9, 659.3].forEach(f => a.tone('sawtooth', f, f, 1.5, 0.028, 0.8));
-    a.burst(9000, 5000, 1.3, 0.035, 'highpass', 0.7);
+  /* Tirs : hauteur variable à chaque fois */
+  viper: a => {
+    const k = jitter();
+    a.tone('square', 1250 * k, 210 * k, 0.085, 0.03, 0, { cutoff: 4500, cutoffTo: 1200 });
+    a.tone('sine', 2400 * k, 600 * k, 0.05, 0.02);
+    a.burst(8000, 3000, 0.025, 0.02, 'highpass');
   },
-  enemyShot: a => a.tone('sawtooth', 440, 180, 0.13, 0.045),
-  wave: a => { a.tone('sawtooth', 220, 330, 0.28, 0.09); a.tone('sawtooth', 330, 440, 0.32, 0.09, 0.2); },
-  alarm: a => { for (let i = 0; i < 4; i++) a.tone('sawtooth', 330, 620, 0.42, 0.15, i * 0.5); },
-  charge: a => a.tone('sawtooth', 90, 760, 1.1, 0.08),
-  laser: a => { a.tone('sawtooth', 210, 150, 1.4, 0.1); a.burst(3000, 1400, 1.2, 0.05, 'bandpass'); },
-  bossBoom: a => { for (let i = 0; i < 9; i++) a.burst(rand(500, 1800), 50, 0.65, 0.3, 'lowpass', i * 0.23); a.tone('sine', 110, 22, 2.8, 0.45); a.burst(2600, 40, 2.2, 0.55, 'lowpass', 2.1); },
-  win: a => [523, 659, 784, 1047, 784, 1047, 1319, 1568].forEach((f, i) => a.tone('triangle', f, f, 0.32, 0.15, i * 0.12)),
-  lose: a => [392, 330, 262, 196].forEach((f, i) => a.tone('sawtooth', f, f * 0.97, 0.36, 0.09, i * 0.2))
+  falcon: a => {
+    const k = jitter();
+    for (const detune of [-14, 14]) a.tone('sawtooth', 880 * k, 170 * k, 0.11, 0.025, 0, { detune, cutoff: 3800, cutoffTo: 700 });
+    a.tone('square', 1500 * k, 380 * k, 0.06, 0.012);
+  },
+  titan: a => {
+    const k = jitter();
+    a.tone('sawtooth', 340 * k, 48 * k, 0.24, 0.1, 0, { cutoff: 1800, cutoffTo: 200, q: 5 });
+    a.tone('sine', 120 * k, 40 * k, 0.2, 0.16);
+    a.burst(1800 * k, 160, 0.14, 0.07);
+  },
+  // Rayon plasma évolué : bourdonnement continu (les notes se recouvrent) avec battement.
+  beam: a => {
+    const k = jitter();
+    a.tone('sawtooth', 96 * k, 94 * k, 0.26, 0.05, 0, { attack: 0.04, hold: 0.12, cutoff: 1400, cutoffTo: 2100, q: 7 });
+    a.tone('sawtooth', 101 * k, 99 * k, 0.26, 0.05, 0, { attack: 0.04, hold: 0.12, cutoff: 2100, cutoffTo: 1300, q: 7 });
+    a.tone('sine', 880 * k, 830 * k, 0.24, 0.012, 0, { attack: 0.04, hold: 0.1 });
+    a.burst(3400 * k, 2800, 0.22, 0.014, 'bandpass', 0, { attack: 0.04, q: 4 });
+  },
+  // Arc électrique : crépitement de micro-éclats.
+  zap: a => {
+    for (let i = 0; i < 4; i++) a.burst(rand(2500, 7500), rand(900, 2500), 0.022, 0.07, 'bandpass', i * rand(0.014, 0.026), { q: 6 });
+    a.tone('square', rand(1400, 2100), rand(90, 220), 0.075, 0.022, 0, { cutoff: 5000 });
+  },
+
+  /* Impacts et explosions */
+  hit: a => { const k = jitter(); a.tone('triangle', 430 * k, 130 * k, 0.05, 0.045); a.burst(4200 * k, 1800, 0.028, 0.035, 'bandpass'); },
+  kill: a => {
+    const k = jitter();
+    a.burst(2600 * k, 120, 0.22, 0.12);
+    a.tone('sine', 190 * k, 45, 0.16, 0.13);
+    a.tone('square', 520 * k, 60, 0.09, 0.02);
+  },
+  bigKill: a => a.boom(1.5),
+  bossBoom: a => {
+    for (let i = 0; i < 8; i++) a.boom(rand(0.7, 1.2), i * 0.24);
+    a.tone('sine', 95, 20, 3.4, 0.5, 2.1, { attack: 0.01 });
+    a.burst(5200, 35, 2.8, 0.45, 'lowpass', 2.1);
+    a.burst(8000, 500, 1.6, 0.14, 'highpass', 2.1);
+  },
+  hurt: a => { a.tone('sawtooth', 220, 52, 0.26, 0.17, 0, { cutoff: 1500, cutoffTo: 200, q: 6 }); a.tone('sine', 90, 34, 0.24, 0.24); a.burst(1300, 180, 0.17, 0.13); },
+  shield: a => { a.tone('sine', 1500, 310, 0.4, 0.17); a.crystal(1760, 0.07, 0.02, 0.4); a.burst(6000, 900, 0.24, 0.08, 'highpass'); },
+
+  /* Récompenses */
+  // Gemmes : monte la gamme pentatonique tant qu'on enchaîne.
+  gem: a => {
+    const now = a.ac.currentTime;
+    a.gemCombo = now - a.gemTime < 0.7 ? Math.min(a.gemCombo + 1, 14) : 0;
+    a.gemTime = now;
+    const note = 76 + PENTATONIC[a.gemCombo % 5] + 12 * Math.floor(a.gemCombo / 5);
+    a.crystal(midiHz(note), 0.045);
+    a.crystal(midiHz(note + 7), 0.025, 0.035, 0.16);
+  },
+  coin: a => { a.crystal(988, 0.05, 0, 0.1); a.crystal(1319, 0.05, 0.06, 0.24); },
+  // Jingle héroïque : appel de cuivres puis accord majeur tenu.
+  level: a => {
+    [[60, 0], [64, 0.09], [67, 0.18]].forEach(([n, d]) => a.brass(n + 12, 0.14, 0.05, d));
+    for (const n of [72, 76, 79, 84]) a.brass(n, 0.75, 0.028, 0.29);
+    a.tone('sine', 130, 130, 0.7, 0.14, 0.29, { hold: 0.2 });
+    a.burst(9000, 6000, 0.6, 0.03, 'highpass', 0.29);
+  },
+  // Fanfare des Coffres Néon : thème de cuivres, arpège cristallin et final.
+  chest: a => {
+    [[67, 0, 0.13], [72, 0.14, 0.13], [76, 0.28, 0.13], [79, 0.42, 0.3], [76, 0.74, 0.13]].forEach(([n, d, len]) => a.brass(n, len, 0.055, d));
+    for (const n of [72, 76, 79, 84]) a.brass(n, 1.5, 0.026, 0.9);
+    [0, 4, 7, 11, 12, 16, 19, 24, 28, 31, 36].forEach((n, i) => a.crystal(midiHz(72 + n), 0.04, 0.9 + i * 0.055, 0.35));
+    a.boom(0.9);
+    a.boom(0.9, 0.9);
+    a.burst(10000, 4000, 1.5, 0.04, 'highpass', 0.9);
+  },
+  buy: a => [76, 80, 83, 88].forEach((n, i) => a.crystal(midiHz(n), 0.08, i * 0.06, 0.3)),
+  win: a => {
+    [[72, 0], [72, 0.16], [72, 0.32], [76, 0.48], [74, 0.78], [76, 0.94]].forEach(([n, d]) => a.brass(n, 0.2, 0.05, d));
+    for (const n of [60, 67, 72, 76, 79, 84]) a.brass(n, 2, 0.022, 1.1);
+    a.boom(1.2, 1.1);
+  },
+  lose: a => {
+    [69, 65, 62, 57].forEach((n, i) => a.brass(n, 0.42, 0.045, i * 0.24));
+    a.tone('sine', 110, 30, 1.6, 0.22, 0.7);
+  },
+
+  /* Interface et événements */
+  select: a => { a.crystal(midiHz(76), 0.09, 0, 0.18); a.crystal(midiHz(83), 0.09, 0.06, 0.28); },
+  click: a => a.tone('square', 660 * jitter(), 990, 0.045, 0.04, 0, { cutoff: 3500 }),
+  deny: a => { a.tone('square', 180, 120, 0.1, 0.08, 0, { cutoff: 1200 }); a.tone('square', 150, 100, 0.14, 0.08, 0.1, { cutoff: 1200 }); },
+  dash: a => { a.burst(400, 6500, 0.26, 0.16, 'bandpass', 0, { q: 2 }); a.tone('sine', 240, 1100, 0.2, 0.08); },
+  enemyShot: a => { const k = jitter(); a.tone('sawtooth', 480 * k, 150 * k, 0.14, 0.035, 0, { cutoff: 1600, cutoffTo: 400, q: 6 }); },
+  hack: a => { const k = jitter(); a.tone('square', 1200 * k, 1200 * k, 0.04, 0.022); a.tone('square', 1800 * k, 1800 * k, 0.04, 0.022, 0.06); },
+  hacked: a => [69, 73, 76, 81, 85].forEach((n, i) => { a.tone('square', midiHz(n), midiHz(n), 0.17, 0.04, i * 0.055, { cutoff: 4000 }); a.crystal(midiHz(n + 12), 0.03, i * 0.055); }),
+  elite: a => { for (let i = 0; i < 3; i++) { a.brass(55, 0.3, 0.07, i * 0.33); a.brass(49, 0.3, 0.05, i * 0.33); a.boom(0.5, i * 0.33); } },
+  wave: a => { a.brass(57, 0.26, 0.05); a.brass(64, 0.45, 0.055, 0.2); },
+  alarm: a => { for (let i = 0; i < 4; i++) a.tone('sawtooth', 300, 640, 0.44, 0.11, i * 0.5, { cutoff: 2600, q: 4 }); a.boom(1.4); },
+  drum: a => { for (let i = 0; i < 12; i++) a.burst(1900, 800, 0.07, 0.025 + i * 0.008, 'bandpass', i * 0.075); },
+  charge: a => { a.tone('sawtooth', 80, 800, 1.2, 0.07, 0, { cutoff: 300, cutoffTo: 4500, q: 8, attack: 0.3 }); a.burst(300, 6000, 1.2, 0.05, 'bandpass', 0, { attack: 0.8 }); },
+  laser: a => {
+    for (const detune of [-18, 18]) a.tone('sawtooth', 130, 100, 1.5, 0.06, 0, { detune, hold: 1, cutoff: 2400, cutoffTo: 900, q: 6 });
+    a.burst(3500, 1400, 1.3, 0.05, 'bandpass', 0, { q: 3 });
+    a.tone('sine', 65, 45, 1.3, 0.18);
+  }
 };
 
 /* ===================== 8. ENTRÉES ET INTERFACE ====================== */
@@ -1046,6 +1291,9 @@ window.addEventListener('keydown', e => {
   }
 });
 window.addEventListener('keyup', e => held.delete(e.code));
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'mousedown', 'click']) {
+  window.addEventListener(type, () => audio.unlock(), { capture: true, passive: true });
+}
 
 function movePointer(e) {
   pointer.x = (e.clientX - view.left) / view.css;
@@ -1100,6 +1348,17 @@ function toggleMute() {
   save.muted = !save.muted;
   audio.setMuted(save.muted);
   persist();
+}
+// Si le son général est coupé (M), activer un canal le rétablit, l'autre restant coupé.
+function toggleChannel(key) {
+  if (save.muted) {
+    save.muted = false;
+    save.musicOff = key !== 'musicOff';
+    save.sfxOff = key !== 'sfxOff';
+  } else save[key] = !save[key];
+  audio.setMuted(false);
+  persist();
+  audio.play('click');
 }
 function pauseGame() { if (state === 'play' && !run.over) setState('pause'); }
 function resumeGame() { audio.play('click'); setState('play'); }
@@ -2796,7 +3055,10 @@ function drawPause() {
     panel(70, 150, 400, 420, C.cyan, { cut: 18, frame: true, tint: 0.1 });
     neonButton('REPRENDRE', 110, 186, 320, 72, C.cyan, resumeGame, { size: 25, icon: 'play' });
     neonButton(`SUIVI SOURIS : ${save.follow ? 'OUI' : 'NON'}`, 110, 276, 320, 62, C.blue, () => { save.follow = !save.follow; audio.play('click'); persist(); }, { size: 21 });
-    neonButton(`SON : ${save.muted ? 'NON' : 'OUI'}`, 110, 356, 320, 62, C.blue, toggleMute, { size: 21, icon: save.muted ? 'mute' : 'sound' });
+    [['MUSIQUE', 'musicOff', 110], ['EFFETS', 'sfxOff', 278]].forEach(([label, key, x]) => {
+      const on = !save.muted && !save[key];
+      neonButton(`${label} : ${on ? 'OUI' : 'NON'}`, x, 356, 152, 62, on ? C.blue : C.magenta, () => toggleChannel(key), { size: 18 });
+    });
     neonButton('ABANDONNER LA MISSION', 110, 468, 320, 62, C.magenta, finishRun, { size: 21 });
   };
   const recipes = () => {
